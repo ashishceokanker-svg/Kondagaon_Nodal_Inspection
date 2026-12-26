@@ -6,7 +6,25 @@ export const DISTRICT_BLOCKS = [
   'माकडी'
 ];
 
+export const MONTH_NAMES = [
+  'जनवरी',
+  'फ़रवरी',
+  'मार्च',
+  'अप्रैल',
+  'मई',
+  'जून',
+  'जुलाई',
+  'अगस्त',
+  'सितम्बर',
+  'अक्टूबर',
+  'नवम्बर',
+  'दिसम्बर'
+];
+
 export const MONTH_OPTIONS = [
+  'दिसम्बर 2026',
+  'नवम्बर 2026',
+  'अक्टूबर 2026',
   'सितम्बर 2026',
   'अगस्त 2026',
   'जुलाई 2026',
@@ -15,13 +33,56 @@ export const MONTH_OPTIONS = [
   'अप्रैल 2026',
   'मार्च 2026',
   'फ़रवरी 2026',
-  'जनवरी 2026',
-  'अक्टूबर 2026',
-  'नवम्बर 2026',
-  'दिसम्बर 2026'
+  'जनवरी 2026'
 ];
 
 export const MONTHS_LIST = MONTH_OPTIONS;
+
+const MONTH_KEY_TO_INDEX = [
+  { idx: 0, keys: ['जनवर', 'january', 'jan'] },
+  { idx: 1, keys: ['फरवर', 'फ़रवर', 'february', 'feb'] },
+  { idx: 2, keys: ['मार्च', 'march', 'mar'] },
+  { idx: 3, keys: ['अप्रैल', 'april', 'apr'] },
+  { idx: 4, keys: ['मई', 'may'] },
+  { idx: 5, keys: ['जून', 'june', 'jun'] },
+  { idx: 6, keys: ['जुलाई', 'july', 'jul'] },
+  { idx: 7, keys: ['अगस्त', 'august', 'aug'] },
+  { idx: 8, keys: ['सितम्बर', 'सितंबर', 'september', 'sept', 'sep'] },
+  { idx: 9, keys: ['अक्टूबर', 'अक्तूबर', 'october', 'oct', 'aaktubar', 'aktubar', 'octobar'] },
+  { idx: 10, keys: ['नवम्बर', 'नवंबर', 'november', 'nov'] },
+  { idx: 11, keys: ['दिसम्बर', 'दिसंबर', 'december', 'dec'] }
+];
+
+export const normalizeMonthString = (rawMonth, fallbackDate = '') => {
+  const s = String(rawMonth || '').trim().replace(/\s+/g, ' ');
+  if (s) {
+    const lower = s.toLowerCase().replace(/\u093c/g, '');
+    const yearMatch = s.match(/(20\d{2})/);
+    let year = yearMatch ? yearMatch[1] : '';
+    if (!year && fallbackDate) {
+      const dYear = String(fallbackDate).match(/^(20\d{2})/);
+      if (dYear) year = dYear[1];
+    }
+    if (!year) year = String(new Date().getFullYear());
+
+    for (const entry of MONTH_KEY_TO_INDEX) {
+      if (entry.keys.some(k => lower.includes(k))) {
+        return `${MONTH_NAMES[entry.idx]} ${year}`;
+      }
+    }
+  }
+  if (fallbackDate) {
+    return dateToMonthString(fallbackDate);
+  }
+  return getCurrentMonthString();
+};
+
+export const monthsMatch = (itemMonth, filterMonth, itemDate = '') => {
+  if (!filterMonth || filterMonth === 'सभी माह' || filterMonth === 'समस्त माह') return true;
+  const normFilter = normalizeMonthString(filterMonth);
+  const normItem = normalizeMonthString(itemMonth, itemDate);
+  return normItem === normFilter;
+};
 
 export const matchBlock = (b1, b2) => {
   if (!b1 || !b2) return false;
@@ -115,7 +176,7 @@ export const getTodayDateString = () => {
 
 export const getCurrentMonthString = () => {
   const d = new Date();
-  const monthName = d.toLocaleString('hi-IN', { month: 'long' });
+  const monthName = MONTH_NAMES[d.getMonth()];
   const year = d.getFullYear();
   return `${monthName} ${year}`;
 };
@@ -127,12 +188,8 @@ export const dateToMonthString = (dateStr) => {
     if (parts.length >= 2) {
       const year = parts[0];
       const monthIdx = parseInt(parts[1], 10) - 1;
-      const monthNames = [
-        'जनवरी', 'फ़रवरी', 'मार्च', 'अप्रैल', 'मई', 'जून',
-        'जुलाई', 'अगस्त', 'सितम्बर', 'अक्टूबर', 'नवम्बर', 'दिसम्बर'
-      ];
       if (monthIdx >= 0 && monthIdx < 12) {
-        return `${monthNames[monthIdx]} ${year}`;
+        return `${MONTH_NAMES[monthIdx]} ${year}`;
       }
     }
   } catch (e) {}

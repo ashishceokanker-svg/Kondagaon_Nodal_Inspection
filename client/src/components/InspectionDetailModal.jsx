@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   X, Printer, Baby, GraduationCap, Wheat, Landmark, Building, 
-  HeartPulse, Home, MapPin, ExternalLink, Calendar, User, Phone, CheckCircle2, AlertCircle, HardHat
+  HeartPulse, Home, MapPin, ExternalLink, Calendar, User, Phone, CheckCircle2, AlertCircle, HardHat, RefreshCw
 } from 'lucide-react';
 import { useFormVisibility } from '../utils/useFormVisibility';
+import { API } from '../api';
 
 const safeParse = (val, fallback = {}) => {
   if (!val) return fallback;
@@ -28,22 +29,50 @@ const DEFAULT_RATION_ROWS = [
 
 export default function InspectionDetailModal({ data, onClose }) {
   const visibility = useFormVisibility();
-  if (!data || !data.record) return null;
-  const { record } = data;
+  const [fullRecord, setFullRecord] = useState(data?.record || null);
+  const [loadingFull, setLoadingFull] = useState(false);
+
+  const initialRecord = data?.record;
 
   // Detect facility type reliably
-  let type = data.type || record.type || record.facility_type;
-  if (!type) {
-    if (record.schoolName || record.sankul || record.schoolLevel) type = 'school';
-    else if (record.centerName || record.workerName || record.rationRows) type = 'anganwadi';
-    else if (record.shopId || record.shopName) type = 'pds';
-    else if (record.hostelName || record.superintendentName) type = 'hostel';
-    else if (record.inchargeName || record.drugs || record.centerType) type = 'health';
-    else if (record.workName || record.workCategory || record.sanctionCost) type = 'nirman';
-    else if (record.beneficiaryId || record.currentStage || record.fatherName) type = 'awas';
-    else if (record.sectors || record.dependentVillage || record.scCount) type = 'chaupal';
+  let type = data?.type || initialRecord?.type || initialRecord?.facility_type;
+  if (!type && initialRecord) {
+    if (initialRecord.schoolName || initialRecord.sankul || initialRecord.schoolLevel) type = 'school';
+    else if (initialRecord.centerName || initialRecord.workerName || initialRecord.rationRows) type = 'anganwadi';
+    else if (initialRecord.shopId || initialRecord.shopName || initialRecord.shopNumber) type = 'pds';
+    else if (initialRecord.hostelName || initialRecord.superintendentName) type = 'hostel';
+    else if (initialRecord.inchargeName || initialRecord.drugs || initialRecord.centerType || initialRecord.healthCenterName) type = 'health';
+    else if (initialRecord.workName || initialRecord.workCategory || initialRecord.sanctionCost) type = 'nirman';
+    else if (initialRecord.beneficiaryId || initialRecord.beneficiaryName || initialRecord.currentStage || initialRecord.fatherName) type = 'awas';
+    else if (initialRecord.sectors || initialRecord.dependentVillage || initialRecord.scCount) type = 'chaupal';
     else type = 'anganwadi';
   }
+
+  // Fetch full record (including photo_url & complete form_data) on demand when opened from lightweight list
+  useEffect(() => {
+    let active = true;
+    setFullRecord(initialRecord || null);
+    if (!initialRecord?.id || type === 'nirman') return undefined;
+
+    const needsHydration = !initialRecord.photoUrl && !initialRecord.form_data;
+    if (needsHydration) {
+      setLoadingFull(true);
+      API.getInspectionById(type, initialRecord.id)
+        .then(fetched => {
+          if (active && fetched) {
+            setFullRecord(fetched);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingFull(false);
+        });
+    }
+    return () => { active = false; };
+  }, [type, initialRecord?.id]);
+
+  if (!data || !initialRecord) return null;
+  const record = (fullRecord && fullRecord.id === initialRecord.id) ? fullRecord : initialRecord;
 
   const handlePrint = () => {
     window.print();
@@ -219,9 +248,15 @@ export default function InspectionDetailModal({ data, onClose }) {
             </h3>
           </div>
           <div className="flex items-center gap-2">
+            {loadingFull && (
+              <span className="inline-flex items-center gap-1 text-[10px] bg-blue-900/70 text-blue-200 px-2 py-1 rounded-lg">
+                <RefreshCw className="w-3 h-3 animate-spin" /> पूरा विवरण व फोटो लोड हो रहा है...
+              </span>
+            )}
             <button
               onClick={handlePrint}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition shadow-sm"
+              disabled={loadingFull}
+              className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition shadow-sm"
               title="सरकारी प्रपत्र अनुसार प्रिंट / PDF निकालें"
             >
               <Printer className="w-3.5 h-3.5" /> प्रिंट / PDF

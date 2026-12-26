@@ -2,9 +2,100 @@
 
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { DEFAULT_NODAL_OFFICERS } from './data/defaultOfficers';
-import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString } from './constants';
+import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString, normalizeMonthString, monthsMatch } from './constants';
 
 const API_BASE = '/api';
+
+const INSPECTION_TYPES = ['anganwadi', 'school', 'hostel', 'pds', 'chaupal', 'health', 'awas', 'nirman'];
+
+const BASE_LIGHT_COLS = 'id,officer_id,officer_name,officer_designation,officer_mobile,block,district,panchayat,village,date,month,status,remarks,latitude,longitude,geo_accuracy,created_at,updated_at';
+
+const TYPE_NAME_COL = {
+  anganwadi: 'center_name',
+  school: 'school_name',
+  hostel: 'hostel_name',
+  pds: 'shop_number',
+  chaupal: 'chaupal_date',
+  health: 'health_center_name',
+  awas: 'beneficiary_name',
+};
+
+const EXCEL_EXTRA_COLS = {
+  anganwadi: 'workerName:form_data->>workerName,rationStatus:form_data->>rationStatus,nrcChildrenCount:form_data->>nrcChildrenCount,nrcRemarks:form_data->>nrcRemarks,beneficiaries:form_data->beneficiaries',
+  school: 'schoolLevel:form_data->>schoolLevel,headmasterName:form_data->>headmasterName,totalEnrolled:form_data->>totalEnrolled,presentToday:form_data->>presentToday,totalTeachers:form_data->>totalTeachers,presentTeachers:form_data->>presentTeachers,mdmStatus:form_data->>mdmStatus,drinkingWater:form_data->>drinkingWater,toiletStatus:form_data->>toiletStatus,academicRemarks:form_data->>academicRemarks,academicNotes:form_data->academicNotes',
+  hostel: 'superintendentName:form_data->>superintendentName,sanctionedSeats:form_data->>sanctionedSeats,enrolledStudents:form_data->>enrolledStudents,presentStudents:form_data->>presentStudents,foodQuality:form_data->>foodQuality,securityStatus:form_data->>securityStatus,inspectionSummary:form_data->>inspectionSummary',
+  pds: 'shopName:form_data->>shopName,shopId:form_data->>shopId,shopStatus:form_data->>shopStatus,agencyName:form_data->>agencyName,salesmanName:form_data->>salesmanName,totalCards:form_data->>totalCards,aplCards:form_data->>aplCards,bplCards:form_data->>bplCards,shopOpensRegularly:form_data->>shopOpensRegularly,stockBeneficiaryListDisplayed:form_data->>stockBeneficiaryListDisplayed,weightAndQualityOk:form_data->>weightAndQualityOk',
+  chaupal: 'populationTotal:form_data->>populationTotal,complaintsCount:form_data->>complaintsCount,resolvedCount:form_data->>resolvedCount,complaints:form_data->>complaints',
+  health: 'centerName:form_data->>centerName,centerType:form_data->>centerType,inchargeName:form_data->>inchargeName,essentialDrugsAvailable:form_data->>essentialDrugsAvailable,deliveryFacility:form_data->>deliveryFacility,institutionalDeliveries:form_data->>institutionalDeliveries',
+  awas: 'fatherName:form_data->>fatherName,fatherHusbandName:form_data->>fatherHusbandName,sanctionYear:form_data->>sanctionYear,currentStage:form_data->>currentStage,constructionStage:form_data->>constructionStage,installmentAmount:form_data->>installmentAmount,installmentDate:form_data->>installmentDate,installmentStatus:form_data->>installmentStatus',
+};
+
+// Short-lived in-memory cache (avoids re-downloading all 8 tables when switching tabs)
+const _lightCache = new Map();
+const _inFlightLight = new Map();
+const LIGHT_CACHE_TTL_MS = 30000;
+
+function invalidateLightCache(type = null) {
+  if (type) {
+    _lightCache.delete(type);
+    for (const key of _lightCache.keys()) {
+      if (key.startsWith(`${type}:`)) _lightCache.delete(key);
+    }
+  } else {
+    _lightCache.clear();
+  }
+}
+
+function getLightSelectCols(type) {
+  const nameCol = TYPE_NAME_COL[type];
+  return nameCol ? `${BASE_LIGHT_COLS},${nameCol}` : BASE_LIGHT_COLS;
+}
+
+function getExcelSelectCols(type) {
+  const light = getLightSelectCols(type);
+  const extra = EXCEL_EXTRA_COLS[type];
+  return extra ? `${light},${extra}` : light;
+}
+
+function safeSetLocalStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (e) {
+    // Gracefully ignore QuotaExceededError on mobile WebViews
+  }
+}
+
+function shouldTryLocalServer() {
+  if (isSupabaseConfigured() && supabase) return false;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
+}
+
+function applyInspectionFilters(items, filters = {}) {
+  let result = items;
+  if (filters.officerId && filters.officerId !== 'admin') {
+    result = result.filter(item => item.officerId === filters.officerId || item.officer_id === filters.officerId);
+  }
+  if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
+    result = result.filter(item => matchBlock(item.block || getBlockForPanchayat(item.panchayat), filters.block));
+  }
+  if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
+    result = result.filter(item => item.panchayat === filters.panchayat);
+  } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
+    result = result.filter(item => filters.panchayats.includes(item.panchayat));
+  }
+  if (filters.startDate) {
+    result = result.filter(item => (item.date || item.inspectionDate || '') >= filters.startDate);
+  }
+  if (filters.endDate) {
+    result = result.filter(item => (item.date || item.inspectionDate || '') <= filters.endDate);
+  }
+  if (filters.month) {
+    result = result.filter(item => monthsMatch(item.month, filters.month, item.date || item.inspectionDate));
+  }
+  return result;
+}
 
 export const DEFAULT_FORM_VISIBILITY = {
   hidePreliminaryInfo: true,
@@ -20,9 +111,16 @@ export const DEFAULT_FORM_VISIBILITY = {
 function mapDbRowToInspection(row) {
   if (!row) return null;
   const formData = row.form_data || {};
-  const determinedMonth = row.month || formData.month || (row.date ? dateToMonthString(row.date) : getCurrentMonthString());
+  const rawMonth = row.month || formData.month || '';
+  const rowDate = row.date || formData.date || '';
+  const determinedMonth = normalizeMonthString(rawMonth, rowDate);
+  const centerOrHealthName = row.center_name || row.health_center_name || formData.centerName || row.centerName || '';
+  const shopDisplay = row.shop_number || formData.shopNumber || (formData.shopName || row.shopName
+    ? ((formData.shopId || row.shopId) ? `${formData.shopName || row.shopName} (आईडी: ${formData.shopId || row.shopId})` : (formData.shopName || row.shopName))
+    : (formData.shopId || row.shopId || ''));
   return {
     ...formData,
+    ...row,
     id: row.id,
     officerId: row.officer_id || formData.officerId,
     officerName: row.officer_name || formData.officerName,
@@ -32,21 +130,24 @@ function mapDbRowToInspection(row) {
     district: row.district || formData.district || 'कोण्डागांव',
     panchayat: row.panchayat || formData.panchayat,
     village: row.village || formData.village,
-    centerName: row.center_name || formData.centerName,
-    schoolName: row.school_name || formData.schoolName,
-    hostelName: row.hostel_name || formData.hostelName,
-    shopNumber: row.shop_number || formData.shopNumber,
-    beneficiaryName: row.beneficiary_name || formData.beneficiaryName,
-    healthCenterName: row.health_center_name || formData.healthCenterName,
+    centerName: centerOrHealthName,
+    schoolName: row.school_name || formData.schoolName || '',
+    hostelName: row.hostel_name || formData.hostelName || '',
+    shopNumber: shopDisplay,
+    shopName: row.shopName || formData.shopName || shopDisplay,
+    shopId: row.shopId || formData.shopId || '',
+    beneficiaryName: row.beneficiary_name || formData.beneficiaryName || '',
+    healthCenterName: row.health_center_name || formData.healthCenterName || row.centerName || formData.centerName || '',
     workName: row.work_name || formData.workName || '',
-    date: row.date || formData.date,
+    date: rowDate,
     month: determinedMonth,
+    rawMonth,
     status: row.status || formData.status || 'पूर्ण',
-    remarks: row.remarks || formData.remarks,
-    photoUrl: row.photo_url || formData.photoUrl,
-    latitude: row.latitude || formData.latitude,
-    longitude: row.longitude || formData.longitude,
-    geoAccuracy: row.geo_accuracy || formData.geoAccuracy,
+    remarks: row.remarks || formData.remarks || '',
+    photoUrl: row.photo_url || formData.photoUrl || '',
+    latitude: row.latitude ?? formData.latitude,
+    longitude: row.longitude ?? formData.longitude,
+    geoAccuracy: row.geo_accuracy ?? formData.geoAccuracy,
     createdAt: row.created_at || formData.createdAt,
     updatedAt: row.updated_at || formData.updatedAt,
   };
@@ -65,7 +166,15 @@ export function normalizeOfficer(officer) {
 function mapInspectionToDbRow(type, data) {
   const id = data.id || `insp-${type}-${Date.now()}-${Math.round(Math.random() * 1000)}`;
   const currentOfficer = API.getCurrentOfficer();
-  const assignedMonth = data.month || currentOfficer?.selectedMonth || (data.date ? dateToMonthString(data.date) : getCurrentMonthString());
+  const rawMonth = data.month || currentOfficer?.selectedMonth || (data.date ? dateToMonthString(data.date) : getCurrentMonthString());
+  const assignedMonth = normalizeMonthString(rawMonth, data.date);
+
+  // Avoid duplicating large base64 photoUrl inside form_data JSONB (stored in photo_url column instead)
+  const formDataClean = { ...data, id, month: assignedMonth };
+  if (formDataClean.photoUrl && typeof formDataClean.photoUrl === 'string' && formDataClean.photoUrl.startsWith('data:')) {
+    delete formDataClean.photoUrl;
+  }
+
   const row = {
     id,
     officer_id: data.officerId || data.officer_id || '',
@@ -84,7 +193,7 @@ function mapInspectionToDbRow(type, data) {
     latitude: data.latitude ? Number(data.latitude) : null,
     longitude: data.longitude ? Number(data.longitude) : null,
     geo_accuracy: data.geoAccuracy ? Number(data.geoAccuracy) : null,
-    form_data: { ...data, id, month: assignedMonth },
+    form_data: formDataClean,
     updated_at: new Date().toISOString()
   };
 
@@ -96,11 +205,13 @@ function mapInspectionToDbRow(type, data) {
   } else if (type === 'hostel') {
     row.hostel_name = data.hostelName || data.hostel_name || '';
   } else if (type === 'pds') {
-    row.shop_number = data.shopNumber || data.shop_number || '';
+    const shopName = data.shopName || '';
+    const shopId = data.shopId || '';
+    row.shop_number = data.shopNumber || data.shop_number || (shopName ? (shopId ? `${shopName} (आईडी: ${shopId})` : shopName) : shopId);
   } else if (type === 'chaupal') {
     row.chaupal_date = data.chaupalDate || data.chaupal_date || data.date || '';
   } else if (type === 'health') {
-    row.health_center_name = data.healthCenterName || data.health_center_name || '';
+    row.health_center_name = data.healthCenterName || data.health_center_name || data.centerName || '';
   } else if (type === 'awas') {
     row.beneficiary_name = data.beneficiaryName || data.beneficiary_name || '';
   } else if (type === 'nirman') {
@@ -134,17 +245,19 @@ export const API = {
       }
     }
 
-    // 2. Try Local Server
-    try {
-      const res = await fetch(`${API_BASE}/officers`);
-      if (res.ok) {
-        const data = await res.json();
-        const normalized = (data || []).map(normalizeOfficer);
-        localStorage.setItem('cached_officers', JSON.stringify(normalized));
-        return normalized;
+    // 2. Try Local Server (only if Supabase is not configured)
+    if (shouldTryLocalServer()) {
+      try {
+        const res = await fetch(`${API_BASE}/officers`);
+        if (res.ok) {
+          const data = await res.json();
+          const normalized = (data || []).map(normalizeOfficer);
+          safeSetLocalStorage('cached_officers', normalized);
+          return normalized;
+        }
+      } catch (err) {
+        console.warn('Backend server unreachable, using offline cached officers:', err);
       }
-    } catch (err) {
-      console.warn('Backend server unreachable, using offline cached officers:', err);
     }
 
     // 3. Fallback to LocalStorage Cache or Embedded Default Officers (All 69 officers)
@@ -496,7 +609,8 @@ export const API = {
       }
     } catch (e) {}
 
-    // 4. Invalidate goswara cache
+    // 4. Invalidate memory & local caches
+    invalidateLightCache();
     localStorage.removeItem('cached_goswara');
 
     // 5. Clear browser cache storage if available
@@ -525,16 +639,18 @@ export const API = {
       }
     }
 
-    // 2. Try Local Server
-    try {
-      const res = await fetch(`${API_BASE}/masters`);
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem('cached_masters', JSON.stringify(data));
-        return data;
+    // 2. Try Local Server (only if Supabase is not configured)
+    if (shouldTryLocalServer()) {
+      try {
+        const res = await fetch(`${API_BASE}/masters`);
+        if (res.ok) {
+          const data = await res.json();
+          safeSetLocalStorage('cached_masters', data);
+          return data;
+        }
+      } catch (err) {
+        console.warn('Using fallback masters data:', err);
       }
-    } catch (err) {
-      console.warn('Using fallback masters data:', err);
     }
 
     // 3. Fallback
@@ -561,150 +677,232 @@ export const API = {
     };
   },
 
-  // Inspections CRUD
-  async getInspections(type, filters = {}) {
-    // 1. Try Supabase
+  // Inspections CRUD (Lightweight mode by default for ultra-fast reports & zero timeouts)
+  async getInspections(type, filters = {}, options = {}) {
+    const forceRefresh = Boolean(options.forceRefresh);
+    const cacheKey = `${type}:${filters.officerId && filters.officerId !== 'admin' ? filters.officerId : 'all'}`;
+
+    // Helper to merge matching offline drafts
+    const mergeDrafts = (mapped) => {
+      let drafts = applyInspectionFilters(this.getOfflineDrafts(type), filters);
+      // Avoid duplicates if draft already synced with same id
+      const existingIds = new Set(mapped.map(m => m.id));
+      drafts = drafts.filter(d => !existingIds.has(d.id));
+      return [...drafts, ...mapped];
+    };
+
+    // 0. Check short-lived in-memory cache first
+    if (!forceRefresh && isSupabaseConfigured() && supabase) {
+      const cachedEntry = _lightCache.get(cacheKey);
+      if (cachedEntry && (Date.now() - cachedEntry.ts) < LIGHT_CACHE_TTL_MS) {
+        return mergeDrafts(applyInspectionFilters(cachedEntry.data, filters));
+      }
+    }
+
+    // 1. Try Supabase with lightweight top-level columns (NEVER touches photo_url / TOASTed form_data)
     if (isSupabaseConfigured() && supabase) {
       try {
-        if (type === 'nirman') {
-          let query = supabase.from('masters').select('*').eq('district', 'inspections_nirman');
-          const { data, error } = await query;
-          if (!error && Array.isArray(data)) {
-            let mapped = data.map(r => {
+        const fetchTask = (async () => {
+          if (type === 'nirman') {
+            const { data, error } = await supabase
+              .from('masters')
+              .select('id,blocks,panchayats,updated_at')
+              .eq('district', 'inspections_nirman');
+            if (error) throw error;
+            const mapped = (Array.isArray(data) ? data : []).map(r => {
               const p = r.panchayats || {};
               const date = p.date || (r.updated_at ? r.updated_at.slice(0, 10) : '');
-              const itemMonth = p.month || (date ? dateToMonthString(date) : getCurrentMonthString());
+              const rawMonth = p.month || '';
               return {
                 ...p,
                 id: r.id,
                 date,
-                month: itemMonth,
+                month: normalizeMonthString(rawMonth, date),
+                rawMonth,
                 block: p.block || (Array.isArray(r.blocks) ? r.blocks[0] : ''),
                 panchayat: p.panchayat || (Array.isArray(r.blocks) ? r.blocks[1] : ''),
                 officerId: p.officerId || (Array.isArray(r.blocks) ? r.blocks[2] : '')
               };
             });
-            if (filters.officerId && filters.officerId !== 'admin') {
-              mapped = mapped.filter(item => item.officerId === filters.officerId || item.officer_id === filters.officerId);
-            }
-            if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-              mapped = mapped.filter(item => matchBlock(item.block, filters.block));
-            }
-            if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-              mapped = mapped.filter(item => item.panchayat === filters.panchayat);
-            } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-              mapped = mapped.filter(item => filters.panchayats.includes(item.panchayat));
-            }
-            if (filters.startDate) mapped = mapped.filter(item => (item.date || item.inspectionDate || '') >= filters.startDate);
-            if (filters.endDate) mapped = mapped.filter(item => (item.date || item.inspectionDate || '') <= filters.endDate);
-            if (filters.month) {
-              mapped = mapped.filter(item => item.month === filters.month || (item.date && dateToMonthString(item.date) === filters.month));
-            }
             mapped.sort((a, b) => new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0));
+            return mapped;
+          } else {
+            const lightCols = getLightSelectCols(type);
+            let query = supabase.from(`inspections_${type}`).select(lightCols);
+            if (filters.officerId && filters.officerId !== 'admin') {
+              query = query.eq('officer_id', filters.officerId);
+            }
+            query = query.order('created_at', { ascending: false }).limit(5000);
 
-            localStorage.setItem(`cached_inspections_${type}`, JSON.stringify(mapped));
-            let drafts = this.getOfflineDrafts(type);
-            if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-              drafts = drafts.filter(item => item.panchayat === filters.panchayat);
-            } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-              drafts = drafts.filter(item => filters.panchayats.includes(item.panchayat));
-            }
-            if (filters.month) {
-              drafts = drafts.filter(item => item.month === filters.month || (item.date && dateToMonthString(item.date) === filters.month));
-            }
-            return [...drafts, ...mapped];
+            const { data, error } = await query;
+            if (error) throw error;
+            return (Array.isArray(data) ? data : []).map(mapDbRowToInspection);
           }
-        } else {
-          let query = supabase.from(`inspections_${type}`).select('*');
-          if (filters.officerId && filters.officerId !== 'admin') {
-            query = query.eq('officer_id', filters.officerId);
-          }
-          if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-            query = query.or(`block.eq.${filters.block},block.ilike.%${filters.block}%`);
-          }
-          if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-            query = query.eq('panchayat', filters.panchayat);
-          } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-            query = query.in('panchayat', filters.panchayats);
-          }
-          if (filters.startDate) query = query.gte('date', filters.startDate);
-          if (filters.endDate) query = query.lte('date', filters.endDate);
-          if (filters.month) query = query.or(`month.eq.${filters.month},month.is.null`);
-          query = query.order('created_at', { ascending: false });
+        })();
 
-          const { data, error } = await query;
-          if (!error && Array.isArray(data)) {
-            let mapped = data.map(mapDbRowToInspection);
-            if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-              mapped = mapped.filter(item => matchBlock(item.block, filters.block));
-            }
-            if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-              mapped = mapped.filter(item => item.panchayat === filters.panchayat);
-            } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-              mapped = mapped.filter(item => filters.panchayats.includes(item.panchayat));
-            }
-            if (filters.month) mapped = mapped.filter(item => item.month === filters.month || (item.date && dateToMonthString(item.date) === filters.month));
-            localStorage.setItem(`cached_inspections_${type}`, JSON.stringify(mapped));
-            // Merge any offline pending drafts
-            let drafts = this.getOfflineDrafts(type);
-            if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-              drafts = drafts.filter(item => item.panchayat === filters.panchayat);
-            } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-              drafts = drafts.filter(item => filters.panchayats.includes(item.panchayat));
-            }
-            if (filters.month) drafts = drafts.filter(item => item.month === filters.month);
-            return [...drafts, ...mapped];
-          }
+        // Deduplicate concurrent identical requests
+        const pending = _inFlightLight.get(cacheKey);
+        const mapped = (!forceRefresh && pending) ? await pending : await (() => {
+          _inFlightLight.set(cacheKey, fetchTask);
+          return fetchTask.finally(() => _inFlightLight.delete(cacheKey));
+        })();
+
+        _lightCache.set(cacheKey, { ts: Date.now(), data: mapped });
+        if (cacheKey.endsWith(':all')) {
+          safeSetLocalStorage(`cached_inspections_${type}`, mapped);
         }
+        return mergeDrafts(applyInspectionFilters(mapped, filters));
       } catch (err) {
         console.warn(`Supabase getInspections failed for ${type}:`, err);
+        if (options.throwOnError) throw err;
       }
     }
 
-    // 2. Try Local Server
-    const params = new URLSearchParams();
-    if (filters.officerId) params.append('officerId', filters.officerId);
-    if (filters.block) params.append('block', filters.block);
-    if (filters.panchayat) params.append('panchayat', filters.panchayat);
-    if (filters.startDate) params.append('startDate', filters.startDate);
-    if (filters.endDate) params.append('endDate', filters.endDate);
-    if (filters.month) params.append('month', filters.month);
+    // 2. Try Local Server (only if Supabase is not configured / localhost dev)
+    if (shouldTryLocalServer()) {
+      const params = new URLSearchParams();
+      if (filters.officerId) params.append('officerId', filters.officerId);
+      if (filters.block) params.append('block', filters.block);
+      if (filters.panchayat) params.append('panchayat', filters.panchayat);
+      if (filters.startDate) params.append('startDate', filters.startDate);
+      if (filters.endDate) params.append('endDate', filters.endDate);
+      if (filters.month) params.append('month', filters.month);
 
-    try {
-      const res = await fetch(`${API_BASE}/inspections/${type}?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(`cached_inspections_${type}`, JSON.stringify(data));
-        const drafts = this.getOfflineDrafts(type);
-        return [...drafts, ...data];
+      try {
+        const res = await fetch(`${API_BASE}/inspections/${type}?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          safeSetLocalStorage(`cached_inspections_${type}`, data);
+          return mergeDrafts(data);
+        }
+      } catch (err) {
+        console.warn(`Using cached inspections for ${type}:`, err);
       }
-    } catch (err) {
-      console.warn(`Using cached inspections for ${type}:`, err);
     }
 
     // 3. Fallback to LocalStorage Cache + Drafts
-    const cached = localStorage.getItem(`cached_inspections_${type}`);
-    let list = cached ? JSON.parse(cached) : [];
-    let drafts = this.getOfflineDrafts(type);
-    let combined = [...drafts, ...list];
-    if (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') {
-      combined = combined.filter(item => item.panchayat === filters.panchayat);
-    } else if (filters.panchayats && Array.isArray(filters.panchayats) && filters.panchayats.length > 0) {
-      combined = combined.filter(item => filters.panchayats.includes(item.panchayat));
+    let list = [];
+    try {
+      const cached = localStorage.getItem(`cached_inspections_${type}`);
+      list = cached ? JSON.parse(cached) : [];
+    } catch (e) {
+      list = [];
     }
-    if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-      combined = combined.filter(item => matchBlock(item.block, filters.block));
+    return mergeDrafts(applyInspectionFilters(list, filters));
+  },
+
+  // Fetch single full inspection record (with photo_url and full form_data) for Eye / Print Modal
+  async getInspectionById(type, id) {
+    if (!id || !isSupabaseConfigured() || !supabase) return null;
+    try {
+      if (type === 'nirman') {
+        const { data, error } = await supabase
+          .from('masters')
+          .select('id,blocks,panchayats,updated_at')
+          .eq('id', id)
+          .single();
+        if (!error && data) {
+          const p = data.panchayats || {};
+          const date = p.date || (data.updated_at ? data.updated_at.slice(0, 10) : '');
+          return {
+            ...p,
+            id: data.id,
+            date,
+            month: normalizeMonthString(p.month || '', date),
+            block: p.block || (Array.isArray(data.blocks) ? data.blocks[0] : ''),
+            panchayat: p.panchayat || (Array.isArray(data.blocks) ? data.blocks[1] : ''),
+            officerId: p.officerId || (Array.isArray(data.blocks) ? data.blocks[2] : '')
+          };
+        }
+      } else {
+        const { data, error } = await supabase
+          .from(`inspections_${type}`)
+          .select('*')
+          .eq('id', id)
+          .single();
+        if (!error && data) {
+          return mapDbRowToInspection(data);
+        }
+      }
+    } catch (err) {
+      console.warn(`getInspectionById failed for ${type}/${id}:`, err);
     }
-    if (filters.startDate) {
-      combined = combined.filter(item => (item.date || item.inspectionDate) >= filters.startDate);
+    return null;
+  },
+
+  // Chunked Excel query (fetches form_data fields via JSON path without base64 photos, with timeout fallback)
+  async getInspectionsForExcel(type, filters = {}) {
+    if (type === 'nirman' || !isSupabaseConfigured() || !supabase) {
+      return this.getInspections(type, filters);
     }
-    if (filters.endDate) {
-      combined = combined.filter(item => (item.date || item.inspectionDate) <= filters.endDate);
+
+    try {
+      const excelCols = getExcelSelectCols(type);
+      const CHUNK_SIZE = 50;
+      const allRows = [];
+      let offset = 0;
+
+      while (true) {
+        let query = supabase
+          .from(`inspections_${type}`)
+          .select(excelCols)
+          .order('created_at', { ascending: false })
+          .range(offset, offset + CHUNK_SIZE - 1);
+
+        if (filters.officerId && filters.officerId !== 'admin') {
+          query = query.eq('officer_id', filters.officerId);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          // Retry with smaller chunk on statement timeout
+          const SMALL_CHUNK = 15;
+          let retryOk = true;
+          for (let sub = offset; sub < offset + CHUNK_SIZE; sub += SMALL_CHUNK) {
+            let subQ = supabase
+              .from(`inspections_${type}`)
+              .select(excelCols)
+              .order('created_at', { ascending: false })
+              .range(sub, sub + SMALL_CHUNK - 1);
+            if (filters.officerId && filters.officerId !== 'admin') {
+              subQ = subQ.eq('officer_id', filters.officerId);
+            }
+            const subRes = await subQ;
+            if (subRes.error) {
+              retryOk = false;
+              break;
+            }
+            if (Array.isArray(subRes.data)) {
+              allRows.push(...subRes.data);
+              if (subRes.data.length < SMALL_CHUNK) {
+                offset = -1; // done
+                break;
+              }
+            }
+          }
+          if (!retryOk) {
+            console.warn(`Excel chunked fetch fell back to light rows for ${type}:`, error);
+            return this.getInspections(type, filters);
+          }
+          if (offset === -1) break;
+          offset += CHUNK_SIZE;
+          continue;
+        }
+
+        if (!Array.isArray(data) || data.length === 0) break;
+        allRows.push(...data);
+        if (data.length < CHUNK_SIZE) break;
+        offset += CHUNK_SIZE;
+      }
+
+      const mapped = allRows.map(mapDbRowToInspection);
+      const drafts = applyInspectionFilters(this.getOfflineDrafts(type), filters);
+      const existingIds = new Set(mapped.map(m => m.id));
+      return [...drafts.filter(d => !existingIds.has(d.id)), ...applyInspectionFilters(mapped, filters)];
+    } catch (err) {
+      console.warn(`getInspectionsForExcel failed for ${type}, falling back to light rows:`, err);
+      return this.getInspections(type, filters);
     }
-    if (filters.month) {
-      combined = combined.filter(item => item.month === filters.month || (item.date && dateToMonthString(item.date) === filters.month));
-    }
-    return combined;
   },
 
   async saveInspection(type, data) {
@@ -713,7 +911,8 @@ export const API = {
       try {
         if (type === 'nirman') {
           const id = data.id || `insp-nirman-${Date.now()}-${Math.round(Math.random() * 1000)}`;
-          const month = data.month || (data.date ? dateToMonthString(data.date) : getCurrentMonthString());
+          const rawMonth = data.month || (data.date ? dateToMonthString(data.date) : getCurrentMonthString());
+          const month = normalizeMonthString(rawMonth, data.date);
           const itemToSave = { ...data, id, type: 'nirman', month };
           const row = {
             id,
@@ -724,6 +923,7 @@ export const API = {
           };
           const { error } = await supabase.from('masters').upsert(row);
           if (!error) {
+            invalidateLightCache('nirman');
             localStorage.removeItem('cached_goswara');
             this.removeOfflineDraft('nirman', data.draftId || id);
             this._updateCachedInspection('nirman', itemToSave);
@@ -744,6 +944,7 @@ export const API = {
           if (!error) {
             const rowToUse = (savedRows && savedRows.length > 0) ? savedRows[0] : dbRow;
             const item = mapDbRowToInspection(rowToUse);
+            invalidateLightCache(type);
             localStorage.removeItem('cached_goswara');
             this.removeOfflineDraft(type, data.draftId || data.id);
             this._updateCachedInspection(type, item);
@@ -804,6 +1005,7 @@ export const API = {
     }
 
     // Remove from offline drafts and cache
+    invalidateLightCache(type);
     this.removeOfflineDraft(type, id);
     localStorage.removeItem('cached_goswara');
     const cached = localStorage.getItem(`cached_inspections_${type}`);
@@ -821,10 +1023,14 @@ export const API = {
     try {
       const cached = localStorage.getItem(`cached_inspections_${type}`);
       let list = cached ? JSON.parse(cached) : [];
-      const idx = list.findIndex(i => i.id === item.id);
-      if (idx >= 0) list[idx] = item;
-      else list.unshift(item);
-      localStorage.setItem(`cached_inspections_${type}`, JSON.stringify(list));
+      const lightItem = { ...item };
+      if (lightItem.photoUrl && typeof lightItem.photoUrl === 'string' && lightItem.photoUrl.startsWith('data:')) {
+        delete lightItem.photoUrl;
+      }
+      const idx = list.findIndex(i => i.id === lightItem.id);
+      if (idx >= 0) list[idx] = lightItem;
+      else list.unshift(lightItem);
+      safeSetLocalStorage(`cached_inspections_${type}`, list);
     } catch (e) {
       console.warn('Inspection cache update error:', e);
     }
@@ -877,8 +1083,9 @@ export const API = {
     });
   },
 
-  // Goswara Summary
-  async getGoswaraSummary(filters = {}) {
+  // Goswara Summary (Parallel lightweight Supabase queries — ultra-fast & zero timeouts)
+  async getGoswaraSummary(filters = {}, options = {}) {
+    const forceRefresh = Boolean(options.forceRefresh);
     const params = new URLSearchParams();
     if (filters.officerId) params.append('officerId', filters.officerId);
     if (filters.block) params.append('block', filters.block);
@@ -887,24 +1094,26 @@ export const API = {
     if (filters.endDate) params.append('endDate', filters.endDate);
     if (filters.month) params.append('month', filters.month);
 
-    // 1. Try Local Server
-    try {
-      const res = await fetch(`${API_BASE}/reports/goswara?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem('cached_goswara', JSON.stringify(data));
-        return data;
+    // 1. Try Local Server ONLY if Supabase is not configured (avoids dead /api round-trip on Vercel/Android)
+    if (shouldTryLocalServer()) {
+      try {
+        const res = await fetch(`${API_BASE}/reports/goswara?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          safeSetLocalStorage('cached_goswara', data);
+          return data;
+        }
+      } catch (err) {
+        console.warn('Backend server unavailable for goswara, calculating from available data:', err);
       }
-    } catch (err) {
-      console.warn('Backend server unavailable for goswara, calculating from available data:', err);
     }
 
-    // 2. Client-side Goswara computation (from Supabase or Cache)
+    // 2. Client-side Goswara computation (parallel light queries across all 8 types)
     try {
-      const TYPES = ['anganwadi', 'school', 'hostel', 'pds', 'chaupal', 'health', 'awas', 'nirman'];
       const allInspections = [];
       const typeStats = { anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
       const panchayatMap = {};
+      const failedTypes = [];
 
       // Determine target panchayats if filtering for officer or specific panchayat
       let targetPanchayats = null;
@@ -927,8 +1136,20 @@ export const API = {
         });
       }
 
-      for (const type of TYPES) {
-        const items = await this.getInspections(type, filters);
+      const results = await Promise.all(
+        INSPECTION_TYPES.map(async (type) => {
+          try {
+            const items = await this.getInspections(type, filters, { forceRefresh, throwOnError: true });
+            return { type, items, ok: true };
+          } catch (err) {
+            failedTypes.push(type);
+            const fallbackItems = await this.getInspections(type, filters, { forceRefresh: false, throwOnError: false });
+            return { type, items: fallbackItems, ok: false };
+          }
+        })
+      );
+
+      for (const { type, items } of results) {
         let validItemsCount = 0;
         items.forEach(item => {
           const pName = item.panchayat || 'अन्य';
@@ -970,14 +1191,27 @@ export const API = {
         totalInspections: allInspections.length,
         typeStats,
         panchayatStats,
-        recentInspections: allInspections.slice(0, 50)
+        recentInspections: allInspections.slice(0, 50),
+        allInspections,
+        failedTypes
       };
-      localStorage.setItem('cached_goswara', JSON.stringify(summary));
+      // Store lightweight summary (without duplicating allInspections array into localStorage)
+      safeSetLocalStorage('cached_goswara', {
+        totalInspections: summary.totalInspections,
+        typeStats: summary.typeStats,
+        panchayatStats: summary.panchayatStats,
+        recentInspections: summary.recentInspections,
+        failedTypes
+      });
       return summary;
     } catch (calcErr) {
       console.warn('Goswara computation error, using cached summary:', calcErr);
-      const cached = localStorage.getItem('cached_goswara');
-      return cached ? JSON.parse(cached) : { totalInspections: 0, typeStats: {}, panchayatStats: [], recentInspections: [] };
+      try {
+        const cached = localStorage.getItem('cached_goswara');
+        return cached ? JSON.parse(cached) : { totalInspections: 0, typeStats: {}, panchayatStats: [], recentInspections: [], failedTypes: INSPECTION_TYPES };
+      } catch (e) {
+        return { totalInspections: 0, typeStats: {}, panchayatStats: [], recentInspections: [], failedTypes: INSPECTION_TYPES };
+      }
     }
   },
 
@@ -991,8 +1225,9 @@ export const API = {
     return `${API_BASE}/reports/export-excel?${params.toString()}`;
   },
 
-  // Admin Monthly Compliance Report
-  async getComplianceReport(filters = {}) {
+  // Admin Monthly Compliance Report (Parallel light queries + accurate block/month normalization)
+  async getComplianceReport(filters = {}, options = {}) {
+    const forceRefresh = Boolean(options.forceRefresh);
     const params = new URLSearchParams();
     if (filters.block) params.append('block', filters.block);
     if (filters.month) params.append('month', filters.month);
@@ -1001,44 +1236,49 @@ export const API = {
 
     const cacheKey = `cached_compliance_${filters.block || 'all'}_${filters.month || 'all'}_${filters.startDate || ''}_${filters.endDate || ''}`;
 
-    // 1. Try Local Server
-    try {
-      const res = await fetch(`${API_BASE}/reports/compliance?${params.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        localStorage.setItem(cacheKey, JSON.stringify(data));
-        return data;
+    // 1. Try Local Server ONLY if Supabase is not configured
+    if (shouldTryLocalServer()) {
+      try {
+        const res = await fetch(`${API_BASE}/reports/compliance?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          safeSetLocalStorage(cacheKey, data);
+          return data;
+        }
+      } catch (err) {
+        console.warn('Backend unavailable, calculating compliance report on client:', err);
       }
-    } catch (err) {
-      console.warn('Backend unavailable, calculating compliance report on client:', err);
     }
 
-    // 2. Client-side Compliance computation (Supabase / Local cache)
+    // 2. Client-side Compliance computation (parallel Supabase light queries)
     try {
-      const officers = await this.getOfficers();
-      const targetMonth = (filters.month || 'सितम्बर 2026').trim();
-      const targetBlock = filters.block && filters.block !== 'सभी विकासखण्ड' ? filters.block : null;
+      const targetMonth = (filters.month || getCurrentMonthString()).trim();
+      const targetBlock = filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड' ? filters.block : null;
+
+      const [officers, ...inspectionLists] = await Promise.all([
+        this.getOfficers(),
+        ...INSPECTION_TYPES.map(type => this.getInspections(type, {}, { forceRefresh }))
+      ]);
 
       let filteredOfficers = officers;
       if (targetBlock) {
-        filteredOfficers = officers.filter(o => o.block === targetBlock);
+        filteredOfficers = officers.filter(o => matchBlock(o.block, targetBlock));
       }
 
-      // Collect all inspections across the 8 types
-      const TYPES = ['anganwadi', 'school', 'hostel', 'pds', 'chaupal', 'health', 'awas', 'nirman'];
       const officerInspections = {};
       const typeStats = { anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
       let totalInspections = 0;
 
-      for (const type of TYPES) {
-        const list = await this.getInspections(type);
+      INSPECTION_TYPES.forEach((type, idx) => {
+        const list = inspectionLists[idx] || [];
         list.forEach(item => {
-          const itemMonth = (item.month || '').trim();
           const itemDate = item.date || item.inspectionDate || '';
           const matchesDateRange = (!filters.startDate || (itemDate && itemDate >= filters.startDate)) &&
                                    (!filters.endDate || (itemDate && itemDate <= filters.endDate));
-          const matchesMonth = (filters.startDate || filters.endDate) ? true : (!targetMonth || itemMonth === targetMonth);
-          const matchesBlock = !targetBlock || item.block === targetBlock;
+          const matchesMonth = (filters.startDate || filters.endDate)
+            ? true
+            : (!targetMonth || monthsMatch(item.month, targetMonth, itemDate));
+          const matchesBlock = !targetBlock || matchBlock(item.block || getBlockForPanchayat(item.panchayat), targetBlock);
 
           if (matchesMonth && matchesBlock && matchesDateRange) {
             const offId = item.officerId || (item.officerMobile ? `mob-${item.officerMobile}` : null);
@@ -1054,7 +1294,7 @@ export const API = {
             typeStats[type] = (typeStats[type] || 0) + 1;
           }
         });
-      }
+      });
 
       const completedList = [];
       const pendingList = [];
@@ -1063,7 +1303,9 @@ export const API = {
       filteredOfficers.forEach(officer => {
         const offId = officer.id;
         const offMobKey = officer.mobile ? `mob-${officer.mobile}` : null;
-        const inspData = officerInspections[offId] || (offMobKey && officerInspections[offMobKey]) || { count: 0, types: {}, inspections: [] };
+        const byId = officerInspections[offId];
+        const byMob = offMobKey ? officerInspections[offMobKey] : null;
+        const inspData = byId || byMob || { count: 0, types: {}, inspections: [] };
         const hasDone = inspData.count > 0;
 
         const record = {
@@ -1078,6 +1320,7 @@ export const API = {
           hasInspected: hasDone,
           inspectionCount: inspData.count,
           inspectedTypes: Object.keys(inspData.types),
+          typeBreakdown: inspData.types,
           lastInspectionDate: inspData.inspections.length > 0 ? (inspData.inspections[0].date || '') : null
         };
 
@@ -1108,18 +1351,28 @@ export const API = {
         allOfficers
       };
 
-      localStorage.setItem(`cached_compliance_${filters.block || 'all'}_${filters.month || 'all'}`, JSON.stringify(result));
+      safeSetLocalStorage(cacheKey, result);
       return result;
     } catch (e) {
       console.warn('Error calculating compliance:', e);
-      const cached = localStorage.getItem(`cached_compliance_${filters.block || 'all'}_${filters.month || 'all'}`);
-      return cached ? JSON.parse(cached) : {
-        success: false,
-        summary: { totalOfficers: 0, completedCount: 0, pendingCount: 0, completionRate: 0, totalInspections: 0, typeStats: {} },
-        completedList: [],
-        pendingList: [],
-        allOfficers: []
-      };
+      try {
+        const cached = localStorage.getItem(cacheKey);
+        return cached ? JSON.parse(cached) : {
+          success: false,
+          summary: { totalOfficers: 0, completedCount: 0, pendingCount: 0, completionRate: 0, totalInspections: 0, typeStats: {} },
+          completedList: [],
+          pendingList: [],
+          allOfficers: []
+        };
+      } catch {
+        return {
+          success: false,
+          summary: { totalOfficers: 0, completedCount: 0, pendingCount: 0, completionRate: 0, totalInspections: 0, typeStats: {} },
+          completedList: [],
+          pendingList: [],
+          allOfficers: []
+        };
+      }
     }
   },
 

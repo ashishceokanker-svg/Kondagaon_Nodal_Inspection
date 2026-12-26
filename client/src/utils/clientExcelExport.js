@@ -244,13 +244,24 @@ export async function exportGoswaraToExcelClient(filters = {}) {
     XLSX.utils.book_append_sheet(wb, wsSummary, `गोसवारा-${bName}`);
   }
 
+  // Fetch all 8 categories ONCE in parallel (chunked, zero base64 photos)
+  const [anganwadi, school, hostel, pds, chaupal, health, awas, nirman] = await Promise.all([
+    API.getInspectionsForExcel('anganwadi', filters),
+    API.getInspectionsForExcel('school', filters),
+    API.getInspectionsForExcel('hostel', filters),
+    API.getInspectionsForExcel('pds', filters),
+    API.getInspectionsForExcel('chaupal', filters),
+    API.getInspectionsForExcel('health', filters),
+    API.getInspectionsForExcel('awas', filters),
+    API.getInspectionsForExcel('nirman', filters),
+  ]);
+
   // 2. Anganwadi Sheet
-  const anganwadi = await API.getInspections('anganwadi', filters);
   const anganwadiRows = [
     ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'आंगनबाड़ी केन्द्र का नाम', 'कार्यकर्ता का नाम', '06 माह से 03 वर्ष बच्चे', '03 से 06 वर्ष बच्चे', 'गर्भवती महिलाएं', 'शिशुवती महिलाएं', '11-14 वर्ष शाला त्यागी', 'कुल दर्ज हितग्राही', 'NRC में बच्चों की संख्या', 'NRC हेतु टीप', 'राशन वितरण स्थिति', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
   anganwadi.forEach((r, idx) => {
-    const ben = r.beneficiaries || {};
+    const ben = typeof r.beneficiaries === 'string' ? (() => { try { return JSON.parse(r.beneficiaries); } catch { return {}; } })() : (r.beneficiaries || {});
     anganwadiRows.push([
       idx + 1, r.date || '', r.officerName || '', r.officerDesignation || '', r.officerMobile || '',
       r.block || '', r.panchayat || '', r.centerName || '', r.workerName || '',
@@ -262,7 +273,6 @@ export async function exportGoswaraToExcelClient(filters = {}) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(anganwadiRows), 'aaganbadi nirkchan');
 
   // 3. School Sheet
-  const school = await API.getInspections('school', filters);
   const schoolRows = [
     ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'शाला का नाम', 'स्तर', 'प्रधान पाठक का नाम', 'कुल दर्ज छात्र', 'उपस्थित छात्र', 'कुल शिक्षक', 'उपस्थित शिक्षक', 'मध्यान्ह भोजन स्थिति', 'पेयजल सुविधा', 'शौचालय स्थिति', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
@@ -277,7 +287,6 @@ export async function exportGoswaraToExcelClient(filters = {}) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(schoolRows), 'shala nirkchan');
 
   // 4. Hostel Sheet
-  const hostel = await API.getInspections('hostel', filters);
   const hostelRows = [
     ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'छात्रावास / आश्रम का नाम', 'अधीक्षक का नाम', 'स्वीकृत सीट', 'दर्ज छात्र/छात्रा', 'उपस्थित छात्र/छात्रा', 'भोजन गुणवत्ता', 'सुरक्षा व्यवस्था', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
@@ -292,63 +301,63 @@ export async function exportGoswaraToExcelClient(filters = {}) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(hostelRows), 'chatravas nirkchan');
 
   // 5. PDS Sheet
-  const pds = await API.getInspections('pds', filters);
   const pdsRows = [
-    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'उचित मूल्य दुकान क्र.', 'संचालक एजेंसी', 'विक्रेता का नाम', 'कुल राशनकार्ड', 'दुकान खुलने की स्थिति', 'स्टॉक बोर्ड अद्यतन', 'तौल कांटा सत्यापन', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
+    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'उचित मूल्य दुकान नाम / क्र.', 'संचालक एजेंसी', 'विक्रेता का नाम', 'कुल राशनकार्ड (APL+BPL)', 'दुकान खुलने की स्थिति', 'स्टॉक बोर्ड अद्यतन', 'तौल कांटा व गुणवत्ता', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
   pds.forEach((r, idx) => {
+    const cardsTotal = r.totalCards || ((Number(r.aplCards) || 0) + (Number(r.bplCards) || 0));
+    const shopLabel = r.shopNumber || (r.shopName ? (r.shopId ? `${r.shopName} (आईडी: ${r.shopId})` : r.shopName) : (r.shopId || ''));
     pdsRows.push([
       idx + 1, r.date || '', r.officerName || '', r.officerDesignation || '', r.officerMobile || '',
-      r.block || '', r.panchayat || '', r.shopNumber || '', r.agencyName || '', r.salesmanName || '',
-      r.totalCards || 0, r.isOpenRegularly || '', r.stockBoardUpdated || '', r.weighingScaleVerified || '', extractTip(r)
+      r.block || '', r.panchayat || '', shopLabel, r.agencyName || '', r.salesmanName || '',
+      cardsTotal, r.isOpenRegularly || r.shopOpensRegularly || r.shopStatus || '',
+      r.stockBoardUpdated || r.stockBeneficiaryListDisplayed || '',
+      r.weighingScaleVerified || r.weightAndQualityOk || '', extractTip(r)
     ]);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pdsRows), 'PDS nirkchan');
 
   // 6. Chaupal Sheet
-  const chaupal = await API.getInspections('chaupal', filters);
   const chaupalRows = [
     ['क्र.', 'चौपाल दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'ग्राम', 'कुल जनसंख्या', 'प्राप्त शिकायतें / मांग', 'निराकृत शिकायतें', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
   chaupal.forEach((r, idx) => {
     chaupalRows.push([
       idx + 1, r.date || r.chaupalDate || '', r.officerName || '', r.officerDesignation || '', r.officerMobile || '',
-      r.block || '', r.panchayat || '', r.village || '', r.population || 0,
+      r.block || '', r.panchayat || '', r.village || '', r.populationTotal || r.population || 0,
       r.complaintsCount || 0, r.resolvedCount || 0, extractTip(r)
     ]);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(chaupalRows), 'gram chopal');
 
   // 7. Health Sheet
-  const health = await API.getInspections('health', filters);
   const healthRows = [
-    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'स्वास्थ्य संस्था का नाम', 'संस्था स्तर (उपकेन्द्र/PHC/CHC)', 'प्रभारी चिकित्सा अधिकारी / CHO', 'दवाओं की उपलब्धता', 'प्रसव सुविधा उपलब्धता', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
+    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'स्वास्थ्य संस्था का नाम', 'संस्था स्तर (उपकेन्द्र/PHC/CHC)', 'प्रभारी चिकित्सा अधिकारी / CHO', 'दवाओं की उपलब्धता', 'प्रसव सुविधा / संस्थागत प्रसव', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
   health.forEach((r, idx) => {
     healthRows.push([
       idx + 1, r.date || '', r.officerName || '', r.officerDesignation || '', r.officerMobile || '',
-      r.block || '', r.panchayat || '', r.healthCenterName || '', r.facilityLevel || '', r.inchargeName || '',
-      r.medicineAvailability || '', r.deliveryFacility || '', extractTip(r)
+      r.block || '', r.panchayat || '', r.healthCenterName || r.centerName || '', r.facilityLevel || r.centerType || '', r.inchargeName || '',
+      r.medicineAvailability || r.essentialDrugsAvailable || '', r.deliveryFacility || r.institutionalDeliveries || '', extractTip(r)
     ]);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(healthRows), 'helth nirkchan');
 
   // 8. Awas Sheet
-  const awas = await API.getInspections('awas', filters);
   const awasRows = [
-    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'ग्राम', 'हितग्राही का नाम', 'पिता/पति का नाम', 'स्वीकृति वर्ष', 'वर्तमान निर्माण स्तर', 'किश्त भुगतान स्थिति', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
+    ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'ग्राम', 'हितग्राही का नाम', 'पिता/पति का नाम', 'स्वीकृति वर्ष', 'वर्तमान निर्माण स्तर', 'किश्त राशि / दिनांक / स्थिति', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];
   awas.forEach((r, idx) => {
+    const instInfo = r.installmentStatus || [r.installmentAmount, r.installmentDate].filter(Boolean).join(' • ');
     awasRows.push([
       idx + 1, r.date || '', r.officerName || '', r.officerDesignation || '', r.officerMobile || '',
-      r.block || '', r.panchayat || '', r.village || '', r.beneficiaryName || '', r.fatherHusbandName || '',
-      r.sanctionYear || '', r.constructionStage || '', r.installmentStatus || '', extractTip(r)
+      r.block || '', r.panchayat || '', r.village || '', r.beneficiaryName || '', r.fatherHusbandName || r.fatherName || '',
+      r.sanctionYear || '', r.constructionStage || r.currentStage || '', instInfo, extractTip(r)
     ]);
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(awasRows), 'awas nirkchan');
 
   // 9. Nirman Karya Sheet
-  const nirman = await API.getInspections('nirman', filters);
   const nirmanRows = [
     ['क्र.', 'निरीक्षण दिनांक', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'ग्राम / कार्यस्थल', 'निर्माण कार्य का नाम', 'श्रेणी', 'योजना / मद', 'स्वीकृत राशि (लाख)', 'आहरित / व्यय राशि (लाख)', 'निर्माण एजेंसी', 'वर्तमान प्रगति स्तर', 'प्रगति %', 'कार्य स्थिति', 'गुणवत्ता रेटिंग', 'प्राक्कलन अनुरूप कार्य?', 'CIB सूचना पटल', 'उप अभियंता निरीक्षण?', 'मजदूरी भुगतान स्थिति', 'तराई व्यवस्था', 'टीप (निरीक्षणकर्ता की विस्तृत टिप्पणी एवं सुधार हेतु निर्देश)']
   ];

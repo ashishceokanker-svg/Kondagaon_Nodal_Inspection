@@ -11,9 +11,9 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
   const [showMasterDataControl, setShowMasterDataControl] = useState(false);
 
   useEffect(() => {
-    loadDashboardData();
+    loadDashboardData(false);
     const handleUpdated = () => {
-      loadDashboardData();
+      loadDashboardData(true);
     };
     window.addEventListener('inspections_updated', handleUpdated);
     window.addEventListener('month_changed', handleUpdated);
@@ -23,13 +23,14 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
     };
   }, [officer, officer?.selectedMonth]);
 
-  const loadDashboardData = async () => {
+  const loadDashboardData = async (forceRefresh = false) => {
+    setLoading(true);
     try {
       const isAdmin = officer?.role === 'admin' || officer?.id === 'admin';
       const data = await API.getGoswaraSummary({
         officerId: isAdmin ? '' : officer?.id,
         month: officer?.selectedMonth || ''
-      });
+      }, { forceRefresh });
       setStats(data);
       setRecentList(data.recentInspections || []);
     } catch (e) {
@@ -156,7 +157,7 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
             )}
 
             <button
-              onClick={loadDashboardData}
+              onClick={() => loadDashboardData(true)}
               className="bg-white/10 hover:bg-white/20 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-md flex items-center justify-center gap-1.5 transition active:scale-95"
               title="ऑनलाइन डेटा रिफ्रेश करें"
             >

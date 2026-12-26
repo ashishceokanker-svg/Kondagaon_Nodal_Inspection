@@ -5,31 +5,40 @@ import {
   Baby, GraduationCap, Wheat, Landmark, Activity, Home, HardHat, FileSpreadsheet, RefreshCw
 } from 'lucide-react';
 import { API } from '../api';
-import { DISTRICT_BLOCKS, MONTHS_LIST, getPanchayatsForBlock } from '../constants';
+import { DISTRICT_BLOCKS, MONTHS_LIST, getPanchayatsForBlock, getCurrentMonthString } from '../constants';
 import { exportComplianceToExcelClient } from '../utils/clientExcelExport';
 
-const getTodayDateString = () => new Date().toISOString().split('T')[0];
+const facilityLabels = [
+  { key: 'anganwadi', name: 'आंगनबाड़ी' },
+  { key: 'school', name: 'शाला' },
+  { key: 'hostel', name: 'छात्रावास' },
+  { key: 'pds', name: 'PDS' },
+  { key: 'chaupal', name: 'ग्राम चौपाल' },
+  { key: 'health', name: 'स्वास्थ्य' },
+  { key: 'awas', name: 'पीएम आवास' },
+  { key: 'nirman', name: 'निर्माण' }
+];
 
 export default function AdminComplianceReport({ officer, onBack }) {
   const [selectedBlock, setSelectedBlock] = useState('फरसगांव');
   const [selectedPanchayat, setSelectedPanchayat] = useState('');
-  const [selectedMonth, setSelectedMonth] = useState('सितम्बर 2026');
+  const [selectedMonth, setSelectedMonth] = useState(() => officer?.selectedMonth || getCurrentMonthString());
   const [activeListTab, setActiveListTab] = useState('all'); // 'all' | 'completed' | 'pending'
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [reportData, setReportData] = useState(null);
 
   useEffect(() => {
-    fetchReport();
+    fetchReport(false);
   }, [selectedBlock, selectedMonth]);
 
-  const fetchReport = async () => {
+  const fetchReport = async (forceRefresh = false) => {
     setLoading(true);
     try {
       const data = await API.getComplianceReport({
         block: selectedBlock,
         month: selectedMonth
-      });
+      }, { forceRefresh });
       setReportData(data);
     } catch (err) {
       console.error('Failed to load compliance report:', err);
@@ -120,7 +129,7 @@ export default function AdminComplianceReport({ officer, onBack }) {
           </div>
 
           <button
-            onClick={fetchReport}
+            onClick={() => fetchReport(true)}
             className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition shrink-0"
             title="डेटा रिफ्रेश करें"
           >
@@ -190,7 +199,7 @@ export default function AdminComplianceReport({ officer, onBack }) {
             <span className="text-[10px] text-blue-800 font-bold">संस्थाएं</span>
           </div>
           <p className="text-[10px] text-blue-600 mt-1">
-            7 संस्थाओं में कुल जांच
+            8 श्रेणियों में कुल जांच
           </p>
         </div>
 

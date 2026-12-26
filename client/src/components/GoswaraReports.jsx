@@ -40,9 +40,14 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   });
 
   const [masters, setMasters] = useState(null);
+  const [excelLoading, setExcelLoading] = useState(false);
 
   useEffect(() => {
-    loadMastersAndData();
+    let mounted = true;
+    API.getMasters()
+      .then(m => { if (mounted) setMasters(m); })
+      .catch(e => console.error(e));
+    return () => { mounted = false; };
   }, []);
 
   useEffect(() => {
@@ -59,9 +64,9 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
 
   useEffect(() => {
     const handleUpdated = () => {
-      loadGoswaraData();
-      if (activeSubTab === 'facility') loadFacilityRecords(selectedFacilityType);
-      else if (activeSubTab === 'remarks') loadAllRemarks();
+      loadGoswaraData(true);
+      if (activeSubTab === 'facility') loadFacilityRecords(selectedFacilityType, true);
+      else if (activeSubTab === 'remarks') loadAllRemarks(true);
     };
     window.addEventListener('inspections_updated', handleUpdated);
     return () => window.removeEventListener('inspections_updated', handleUpdated);
@@ -84,20 +89,10 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     return () => window.removeEventListener('month_changed', handleMonthChanged);
   }, [filters.month]);
 
-  const loadMastersAndData = async () => {
-    try {
-      const m = await API.getMasters();
-      setMasters(m);
-      await loadGoswaraData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const loadGoswaraData = async () => {
+  const loadGoswaraData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const data = await API.getGoswaraSummary(filters);
+      const data = await API.getGoswaraSummary(filters, { forceRefresh });
       setGoswaraData(data);
     } catch (err) {
       console.error(err);
@@ -106,10 +101,10 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     }
   };
 
-  const loadFacilityRecords = async (type) => {
+  const loadFacilityRecords = async (type, forceRefresh = false) => {
     setFacilityLoading(true);
     try {
-      const records = await API.getInspections(type, filters);
+      const records = await API.getInspections(type, filters, { forceRefresh });
       setFacilityRecords(records || []);
     } catch (err) {
       console.error(err);
@@ -118,11 +113,10 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     }
   };
 
-  const loadAllRemarks = async () => {
+  const loadAllRemarks = async (forceRefresh = false) => {
     setAllRemarksLoading(true);
     try {
-      const promises = facilities.map(f => API.getInspections(f.key, filters));
-      const results = await Promise.all(promises);
+      const results = await Promise.all(facilities.map(f => API.getInspections(f.key, filters, { forceRefresh })));
       const combined = [];
       results.forEach((records, idx) => {
         const fType = facilities[idx];
@@ -163,7 +157,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const getFacilitySiteName = (rec) => {
     return rec.workName 
       ? `${rec.workName}${rec.sanctionCost ? ` (₹${rec.sanctionCost} लाख)` : ''}` 
-      : (rec.centerName || rec.schoolName || rec.hostelName || rec.shopName || rec.village || rec.beneficiaryName || 'निरीक्षण स्थल');
+      : (rec.centerName || rec.healthCenterName || rec.schoolName || rec.hostelName || rec.shopName || rec.shopNumber || rec.beneficiaryName || rec.village || 'निरीक्षण स्थल');
   };
 
   const handleDownloadExcel = async () => {
@@ -172,12 +166,14 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       officerId: isAdmin ? (filters.officerId || '') : (officer?.id || ''),
       panchayats: isAdmin ? null : (filters.panchayat ? [filters.panchayat] : officerPanchayats)
     };
+    setExcelLoading(true);
     try {
       await exportGoswaraToExcelClient(exportFilters);
     } catch (err) {
       console.warn('Client excel export fallback to server:', err);
-      const url = API.getExcelExportUrl(exportFilters);
-      window.open(url, '_blank');
+      alert('एक्सेल डाउनलोड करने में समस्या आई। कृपया पुनः प्रयास करें।');
+    } finally {
+      setExcelLoading(false);
     }
   };
 
@@ -394,7 +390,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           </div>
 
           <button
-            onClick={loadGoswaraData}
+            onClick={() => loadGoswaraData(true)}
             className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition shrink-0"
             title="ताज़ा ऑनलाइन डेटा लोड करें"
           >
@@ -403,6 +399,21 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           </button>
         </div>
       </div>
+
+      {/* Warning banner if any table failed to load */}
+      {goswaraData?.failedTypes?.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-3 text-xs font-semibold flex items-center justify-between gap-2 no-print">
+          <span>
+            कुछ श्रेणियों का ताज़ा डेटा लोड नहीं हो सका ({goswaraData.failedTypes.join(', ')})। कृपया 'रिफ्रेश' दबाकर पुनः प्रयास करें।
+          </span>
+          <button
+            onClick={() => loadGoswaraData(true)}
+            className="bg-amber-600 hover:bg-amber-700 text-white px-2.5 py-1 rounded-lg font-bold shrink-0"
+          >
+            पुनः लोड करें
+          </button>
+        </div>
+      )}
 
       {/* Top Summary Stat Badges (Hidden in Print/PDF) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-2 no-print">
@@ -669,11 +680,12 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           <div className="flex items-center gap-2">
             <button
               onClick={handleDownloadExcel}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
+              disabled={excelLoading}
+              className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
               title="ऑफिशियल मल्टी-शीट एक्सेल डाउनलोड करें"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>एक्सेल डाउनलोड (.xlsx)</span>
+              <Download className={`w-3.5 h-3.5 ${excelLoading ? 'animate-bounce' : ''}`} />
+              <span>{excelLoading ? 'एक्सेल बन रहा है...' : 'एक्सेल डाउनलोड (.xlsx)'}</span>
             </button>
 
             <button

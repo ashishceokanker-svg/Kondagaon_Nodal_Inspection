@@ -215,9 +215,10 @@ export default function SchoolForm({ officer, onBack, onSuccess, initialData = n
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">माह</label>
                 <input
                   type="text"
-                  value={formData.month}
-                  onChange={e => setFormData({ ...formData, month: e.target.value })}
-                  className="w-full text-xs p-2.5 rounded-lg border border-slate-300 bg-white"
+                  readOnly
+                  disabled
+                  value={formData.month || officer?.selectedMonth || getCurrentMonthString()}
+                  className="w-full text-xs p-2.5 rounded-lg border border-slate-300 bg-slate-100 text-slate-700 font-semibold cursor-not-allowed"
                 />
               </div>
               <div>
