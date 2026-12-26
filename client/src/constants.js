@@ -6,6 +6,49 @@ export const DISTRICT_BLOCKS = [
   'माकडी'
 ];
 
+export const BLOCK_ADMIN_ACCOUNTS = [
+  {
+    id: 'admin-farsgaon',
+    username: 'farsgaon',
+    password: 'farsgaon#123',
+    block: 'फरसगांव',
+    name: 'ब्लॉक एडमिन (फरसगांव)',
+    designation: 'जनपद पंचायत फरसगांव • ब्लॉक प्रशासक'
+  },
+  {
+    id: 'admin-baderajpur',
+    username: 'baderajpur',
+    password: 'baderajpur#123',
+    block: 'बड़ेराजपुर',
+    name: 'ब्लॉक एडमिन (बड़ेराजपुर)',
+    designation: 'जनपद पंचायत बड़ेराजपुर • ब्लॉक प्रशासक'
+  },
+  {
+    id: 'admin-keshkal',
+    username: 'keshkal',
+    password: 'keshkal#123',
+    block: 'केशकाल',
+    name: 'ब्लॉक एडमिन (केशकाल)',
+    designation: 'जनपद पंचायत केशकाल • ब्लॉक प्रशासक'
+  },
+  {
+    id: 'admin-kondagaon',
+    username: 'kondagaon',
+    password: 'kondagaon#123',
+    block: 'कोंडागांव',
+    name: 'ब्लॉक एडमिन (कोंडागांव)',
+    designation: 'जनपद पंचायत कोंडागांव • ब्लॉक प्रशासक'
+  },
+  {
+    id: 'admin-makdi',
+    username: 'makdi',
+    password: 'makdi#123',
+    block: 'माकडी',
+    name: 'ब्लॉक एडमिन (माकडी)',
+    designation: 'जनपद पंचायत माकडी • ब्लॉक प्रशासक'
+  }
+];
+
 export const MONTH_NAMES = [
   'जनवरी',
   'फ़रवरी',

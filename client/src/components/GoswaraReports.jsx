@@ -6,7 +6,11 @@ import { exportGoswaraToExcelClient } from '../utils/clientExcelExport';
 
 
 export default function GoswaraReports({ officer, onBack, onSelectInspection }) {
-  const isAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isDistrictAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isBlockAdmin = officer?.role === 'block_admin';
+  const isAdmin = isDistrictAdmin || isBlockAdmin;
+  const canDelete = isDistrictAdmin;
+  const lockedBlock = isBlockAdmin ? (officer?.block || '') : null;
   const officerPanchayats = getOfficerPanchayats(officer);
 
   const [goswaraData, setGoswaraData] = useState(null);
@@ -18,12 +22,19 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const [allRemarksRecords, setAllRemarksRecords] = useState([]);
   const [allRemarksLoading, setAllRemarksLoading] = useState(false);
 
-  // Filters: Locked to officer unless Admin
+  // Filters: Locked to block for Block Admin, locked to officer panchayats for Nodal Officer
   const defaultMonth = officer?.selectedMonth || getCurrentMonthString();
   const [filters, setFilters] = useState(() => {
-    if (isAdmin) {
+    if (isDistrictAdmin) {
       return {
         block: '',
+        panchayat: '',
+        month: defaultMonth,
+        officerId: ''
+      };
+    } else if (isBlockAdmin) {
+      return {
+        block: lockedBlock,
         panchayat: '',
         month: defaultMonth,
         officerId: ''
@@ -163,6 +174,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const handleDownloadExcel = async () => {
     const exportFilters = {
       ...filters,
+      block: isBlockAdmin ? lockedBlock : filters.block,
       officerId: isAdmin ? (filters.officerId || '') : (officer?.id || ''),
       panchayats: isAdmin ? null : (filters.panchayat ? [filters.panchayat] : officerPanchayats)
     };
@@ -182,6 +194,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   };
 
   const handleDeleteRecord = async (type, id) => {
+    if (!canDelete) return;
     if (!confirm('क्या आप इस निरीक्षण प्रविष्टि को हटाना चाहते हैं?')) return;
     try {
       await API.deleteInspection(type, id);
@@ -439,11 +452,11 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           <div className="text-xs space-y-2">
             <div className="flex items-center justify-between">
               <span className="bg-amber-100 text-amber-950 border border-amber-300 font-bold px-2 py-0.5 rounded text-[11px] flex items-center gap-1.5">
-                <span>🛡️ एडमिन खोज एवं फ़िल्टर (Search Options)</span>
+                <span>{isBlockAdmin ? `🏢 ब्लॉक एडमिन फ़िल्टर (विकासखण्ड: ${lockedBlock})` : '🛡️ एडमिन खोज एवं फ़िल्टर (Search Options)'}</span>
               </span>
-              {(filters.block || filters.panchayat || (filters.month && filters.month !== defaultMonth)) && (
+              {((!isBlockAdmin && filters.block) || filters.panchayat || (filters.month && filters.month !== defaultMonth)) && (
                 <button
-                  onClick={() => setFilters({ ...filters, block: '', panchayat: '', month: defaultMonth })}
+                  onClick={() => setFilters({ ...filters, block: isBlockAdmin ? lockedBlock : '', panchayat: '', month: defaultMonth })}
                   className="text-xs text-rose-600 hover:underline font-bold"
                 >
                   फ़िल्टर रीसेट करें
@@ -466,14 +479,18 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">विकासखण्ड (Block)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">विकासखण्ड (Block){isBlockAdmin ? ' 🔒' : ''}</label>
                 <select
-                  value={filters.block}
-                  onChange={e => setFilters({ ...filters, block: e.target.value, panchayat: '' })}
-                  className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  value={isBlockAdmin ? lockedBlock : filters.block}
+                  disabled={isBlockAdmin}
+                  onChange={e => {
+                    if (isBlockAdmin) return;
+                    setFilters({ ...filters, block: e.target.value, panchayat: '' });
+                  }}
+                  className={`w-full p-2.5 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none ${isBlockAdmin ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'}`}
                 >
-                  <option value="">-- सभी विकासखंड --</option>
-                  {(masters?.blocks && masters.blocks.length > 0 ? masters.blocks : DISTRICT_BLOCKS).map(b => (
+                  {!isBlockAdmin && <option value="">-- सभी विकासखंड --</option>}
+                  {(isBlockAdmin ? [lockedBlock] : (masters?.blocks && masters.blocks.length > 0 ? masters.blocks : DISTRICT_BLOCKS)).map(b => (
                     <option key={b} value={b}>{b}</option>
                   ))}
                 </select>
@@ -892,13 +909,15 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
-                              <button
-                                onClick={() => handleDeleteRecord(selectedFacilityType, rec.id)}
-                                className="p-1 text-rose-600 hover:bg-rose-50 rounded"
-                                title="हटाएं"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {canDelete && (
+                                <button
+                                  onClick={() => handleDeleteRecord(selectedFacilityType, rec.id)}
+                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                  title="हटाएं"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1004,13 +1023,15 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                               >
                                 <Eye className="w-4 h-4" />
                               </button>
-                              <button
-                                onClick={() => handleDeleteRecord(rec.facilityKey, rec.id)}
-                                className="p-1 text-rose-600 hover:bg-rose-50 rounded"
-                                title="हटाएं"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                              {canDelete && (
+                                <button
+                                  onClick={() => handleDeleteRecord(rec.facilityKey, rec.id)}
+                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                  title="हटाएं"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

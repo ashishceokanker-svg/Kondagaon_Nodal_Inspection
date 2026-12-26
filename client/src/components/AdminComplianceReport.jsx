@@ -20,7 +20,9 @@ const facilityLabels = [
 ];
 
 export default function AdminComplianceReport({ officer, onBack }) {
-  const [selectedBlock, setSelectedBlock] = useState('फरसगांव');
+  const isBlockAdmin = officer?.role === 'block_admin';
+  const lockedBlock = isBlockAdmin ? (officer?.block || 'फरसगांव') : null;
+  const [selectedBlock, setSelectedBlock] = useState(lockedBlock || 'फरसगांव');
   const [selectedPanchayat, setSelectedPanchayat] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => officer?.selectedMonth || getCurrentMonthString());
   const [activeListTab, setActiveListTab] = useState('all'); // 'all' | 'completed' | 'pending'
@@ -35,8 +37,9 @@ export default function AdminComplianceReport({ officer, onBack }) {
   const fetchReport = async (forceRefresh = false) => {
     setLoading(true);
     try {
+      const effectiveBlock = lockedBlock || selectedBlock;
       const data = await API.getComplianceReport({
-        block: selectedBlock,
+        block: effectiveBlock,
         month: selectedMonth
       }, { forceRefresh });
       setReportData(data);
@@ -48,15 +51,16 @@ export default function AdminComplianceReport({ officer, onBack }) {
   };
 
   const handleExportExcel = async () => {
+    const effectiveBlock = lockedBlock || selectedBlock;
     try {
       await exportComplianceToExcelClient({
-        block: selectedBlock,
+        block: effectiveBlock,
         month: selectedMonth
       });
     } catch (err) {
       console.warn('Client compliance excel export fallback to server:', err);
       const url = API.getComplianceExcelUrl({
-        block: selectedBlock,
+        block: effectiveBlock,
         month: selectedMonth
       });
       window.open(url, '_blank');
@@ -228,10 +232,10 @@ export default function AdminComplianceReport({ officer, onBack }) {
             <Search className="w-3.5 h-3.5 text-amber-700" />
             <span>खोज एवं फ़िल्टर विकल्प (Search Options)</span>
           </span>
-          {(selectedBlock !== 'सभी विकासखण्ड' || selectedPanchayat || searchQuery) && (
+          {((!isBlockAdmin && selectedBlock !== 'सभी विकासखण्ड') || selectedPanchayat || searchQuery) && (
             <button
               onClick={() => {
-                setSelectedBlock('सभी विकासखण्ड');
+                if (!isBlockAdmin) setSelectedBlock('सभी विकासखण्ड');
                 setSelectedPanchayat('');
                 setSearchQuery('');
               }}
@@ -246,18 +250,20 @@ export default function AdminComplianceReport({ officer, onBack }) {
           <div>
             <label className="block text-[11px] font-bold text-slate-700 mb-1 flex items-center gap-1">
               <Building className="w-3.5 h-3.5 text-blue-600" />
-              <span>विकासखण्ड (Block)</span>
+              <span>विकासखण्ड (Block){isBlockAdmin ? ' 🔒' : ''}</span>
             </label>
             <select
-              value={selectedBlock}
+              value={lockedBlock || selectedBlock}
+              disabled={isBlockAdmin}
               onChange={e => {
+                if (isBlockAdmin) return;
                 setSelectedBlock(e.target.value);
                 setSelectedPanchayat('');
               }}
-              className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-slate-800 font-semibold text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              className={`w-full p-2.5 border border-slate-300 rounded-xl text-slate-800 font-semibold text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none ${isBlockAdmin ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'}`}
             >
-              <option value="सभी विकासखण्ड">-- सभी विकासखण्ड --</option>
-              {DISTRICT_BLOCKS.map(b => (
+              {!isBlockAdmin && <option value="सभी विकासखण्ड">-- सभी विकासखण्ड --</option>}
+              {(isBlockAdmin ? [lockedBlock] : DISTRICT_BLOCKS).map(b => (
                 <option key={b} value={b}>{b}</option>
               ))}
             </select>

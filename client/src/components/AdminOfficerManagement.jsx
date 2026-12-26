@@ -7,10 +7,15 @@ import { API } from '../api';
 import { DISTRICT_BLOCKS, getPanchayatsForBlock, matchBlock } from '../constants';
 
 export default function AdminOfficerManagement({ officer, onBack }) {
+  const isDistrictAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isBlockAdmin = officer?.role === 'block_admin';
+  const canDelete = isDistrictAdmin;
+  const lockedBlock = isBlockAdmin ? (officer?.block || DISTRICT_BLOCKS[0]) : null;
+
   const [officers, setOfficers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedBlock, setSelectedBlock] = useState('सभी विकासखण्ड');
+  const [selectedBlock, setSelectedBlock] = useState(lockedBlock || 'सभी विकासखण्ड');
 
   // Modals state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -58,7 +63,7 @@ export default function AdminOfficerManagement({ officer, onBack }) {
 
   // Open Add Modal
   const handleOpenAdd = () => {
-    const initialBlock = selectedBlock !== 'सभी विकासखण्ड' ? selectedBlock : DISTRICT_BLOCKS[0];
+    const initialBlock = lockedBlock || (selectedBlock !== 'सभी विकासखण्ड' ? selectedBlock : DISTRICT_BLOCKS[0]);
     const panchayats = getPanchayatsForBlock(initialBlock);
     setFormData({
       id: '',
@@ -76,13 +81,14 @@ export default function AdminOfficerManagement({ officer, onBack }) {
 
   // Open Edit Modal
   const handleOpenEdit = (off) => {
+    if (isBlockAdmin && !matchBlock(off.block, lockedBlock)) return;
     const matchedPanchayat = off.panchayat || (off.panchayats && off.panchayats[0]) || '';
     setFormData({
       id: off.id,
       name: off.name || '',
       designation: off.designation || '',
       mobile: off.mobile || '',
-      block: off.block || DISTRICT_BLOCKS[0],
+      block: lockedBlock || off.block || DISTRICT_BLOCKS[0],
       panchayat: matchedPanchayat,
       district: off.district || 'कोण्डागांव'
     });
@@ -93,6 +99,7 @@ export default function AdminOfficerManagement({ officer, onBack }) {
 
   // Handle Block Change in Form (updates available panchayats)
   const handleFormBlockChange = (newBlock) => {
+    if (isBlockAdmin) return;
     const panchayats = getPanchayatsForBlock(newBlock);
     setFormData(prev => ({
       ...prev,
@@ -126,6 +133,7 @@ export default function AdminOfficerManagement({ officer, onBack }) {
     try {
       const payload = {
         ...formData,
+        block: lockedBlock || formData.block,
         mobile: cleanMobile,
         panchayats: [formData.panchayat.trim()]
       };
@@ -146,9 +154,9 @@ export default function AdminOfficerManagement({ officer, onBack }) {
     }
   };
 
-  // Confirm Delete
+  // Confirm Delete (District Admin only)
   const handleDeleteOfficer = async () => {
-    if (!deleteConfirmOfficer) return;
+    if (!canDelete || !deleteConfirmOfficer) return;
     setDeleting(true);
     try {
       const res = await API.deleteOfficer(deleteConfirmOfficer.id);
@@ -218,7 +226,7 @@ export default function AdminOfficerManagement({ officer, onBack }) {
             </button>
             <div className="flex items-center gap-2">
               <span className="text-[11px] bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded">
-                ADMIN PANEL
+                {isBlockAdmin ? `ब्लॉक एडमिन • ${lockedBlock}` : 'ADMIN PANEL'}
               </span>
               <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white flex items-center gap-2">
                 <Users className="w-6 h-6 text-amber-400" />
@@ -226,7 +234,9 @@ export default function AdminOfficerManagement({ officer, onBack }) {
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-blue-200">
-              जिले के नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें, विवरण संशोधित करें या हटाएं।
+              {isBlockAdmin
+                ? `विकासखण्ड ${lockedBlock} के नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें या विवरण संशोधित करें।`
+                : 'जिले के नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें, विवरण संशोधित करें या हटाएं।'}
             </p>
           </div>
 
@@ -250,6 +260,18 @@ export default function AdminOfficerManagement({ officer, onBack }) {
         </div>
 
         {/* Quick Block Stats */}
+        {isBlockAdmin ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-5 pt-4 border-t border-white/10 text-xs">
+            <div className="p-2.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-center">
+              <span className="text-[10px] block opacity-80">विकासखण्ड {lockedBlock} के कुल नोडल अधिकारी</span>
+              <span className="text-lg font-black">{blockCounts[lockedBlock] || 0}</span>
+            </div>
+            <div className="p-2.5 rounded-xl bg-white/10 text-blue-100 text-center flex flex-col justify-center">
+              <span className="text-[11px] font-bold">अनुमति: देखें / नया जोड़ें / संपादित करें</span>
+              <span className="text-[10px] opacity-80">हटाने (Delete) का अधिकार केवल जिला एडमिन के पास है</span>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 mt-5 pt-4 border-t border-white/10 text-xs">
           <div 
             onClick={() => setSelectedBlock('सभी विकासखण्ड')}
@@ -274,6 +296,7 @@ export default function AdminOfficerManagement({ officer, onBack }) {
             </div>
           ))}
         </div>
+        )}
       </div>
 
       {/* Notification Toast */}
@@ -311,12 +334,13 @@ export default function AdminOfficerManagement({ officer, onBack }) {
           <Filter className="w-4 h-4 text-slate-500 shrink-0" />
           <span className="text-xs font-semibold text-slate-700 shrink-0">विकासखण्ड:</span>
           <select
-            value={selectedBlock}
-            onChange={(e) => setSelectedBlock(e.target.value)}
-            className="bg-slate-50 border border-slate-200 text-xs rounded-xl px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-auto"
+            value={lockedBlock || selectedBlock}
+            disabled={isBlockAdmin}
+            onChange={(e) => !isBlockAdmin && setSelectedBlock(e.target.value)}
+            className={`border border-slate-200 text-xs rounded-xl px-3 py-2 font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 w-full md:w-auto ${isBlockAdmin ? 'bg-slate-100 cursor-not-allowed' : 'bg-slate-50'}`}
           >
-            <option value="सभी विकासखण्ड">सभी विकासखण्ड (All Blocks)</option>
-            {DISTRICT_BLOCKS.map(b => (
+            {!isBlockAdmin && <option value="सभी विकासखण्ड">सभी विकासखण्ड (All Blocks)</option>}
+            {(isBlockAdmin ? [lockedBlock] : DISTRICT_BLOCKS).map(b => (
               <option key={b} value={b}>{b}</option>
             ))}
           </select>
@@ -401,14 +425,16 @@ export default function AdminOfficerManagement({ officer, onBack }) {
                             <Edit3 className="w-3.5 h-3.5" />
                             <span className="text-[10px]">संपादित</span>
                           </button>
-                          <button
-                            onClick={() => setDeleteConfirmOfficer(off)}
-                            className="bg-red-50 hover:bg-red-100 text-red-700 p-1.5 rounded-lg font-bold flex items-center gap-1 border border-red-200 transition"
-                            title="हटाएं"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span className="text-[10px]">हटाएं</span>
-                          </button>
+                          {canDelete && (
+                            <button
+                              onClick={() => setDeleteConfirmOfficer(off)}
+                              className="bg-red-50 hover:bg-red-100 text-red-700 p-1.5 rounded-lg font-bold flex items-center gap-1 border border-red-200 transition"
+                              title="हटाएं"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span className="text-[10px]">हटाएं</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -467,13 +493,15 @@ export default function AdminOfficerManagement({ officer, onBack }) {
                       <Edit3 className="w-3.5 h-3.5" />
                       <span>संपादित करें</span>
                     </button>
-                    <button
-                      onClick={() => setDeleteConfirmOfficer(off)}
-                      className="bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-red-200"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>हटाएं</span>
-                    </button>
+                    {canDelete && (
+                      <button
+                        onClick={() => setDeleteConfirmOfficer(off)}
+                        className="bg-red-50 hover:bg-red-100 text-red-700 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-red-200"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>हटाएं</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -557,11 +585,12 @@ export default function AdminOfficerManagement({ officer, onBack }) {
                     विकासखण्ड (Block) <span className="text-red-500">*</span>
                   </label>
                   <select
-                    value={formData.block}
+                    value={lockedBlock || formData.block}
+                    disabled={isBlockAdmin}
                     onChange={(e) => handleFormBlockChange(e.target.value)}
-                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold bg-slate-50 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    className={`w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none ${isBlockAdmin ? 'bg-slate-100 cursor-not-allowed' : 'bg-slate-50'}`}
                   >
-                    {DISTRICT_BLOCKS.map(b => (
+                    {(isBlockAdmin ? [lockedBlock] : DISTRICT_BLOCKS).map(b => (
                       <option key={b} value={b}>{b}</option>
                     ))}
                   </select>
@@ -631,8 +660,8 @@ export default function AdminOfficerManagement({ officer, onBack }) {
         </div>
       )}
 
-      {/* Delete Confirmation Dialog */}
-      {deleteConfirmOfficer && (
+      {/* Delete Confirmation Dialog (District Admin only) */}
+      {canDelete && deleteConfirmOfficer && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
           <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-red-200 overflow-hidden">
             <div className="bg-red-50 p-4 border-b border-red-100 flex items-center gap-3">

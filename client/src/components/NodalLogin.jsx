@@ -5,7 +5,7 @@ import {
   HelpCircle, X, BookOpen, FileText, Eye, PhoneCall, Layers, Download, Smartphone
 } from 'lucide-react';
 import { API } from '../api';
-import { DISTRICT_BLOCKS, MONTH_OPTIONS, matchBlock, getCurrentMonthString } from '../constants';
+import { DISTRICT_BLOCKS, MONTH_OPTIONS, matchBlock, getCurrentMonthString, BLOCK_ADMIN_ACCOUNTS } from '../constants';
 
 export default function NodalLogin({ onLoginSuccess }) {
   const [loginMode, setLoginMode] = useState('officer'); // 'officer' | 'admin'
@@ -385,10 +385,33 @@ export default function NodalLogin({ onLoginSuccess }) {
               </button>
             </form>
           ) : (
-            /* 2. ADMIN LOGIN FORM */
+            /* 2. ADMIN LOGIN FORM (District Admin + 5 Block Admins) */
             <form onSubmit={handleAdminLogin} className="space-y-4">
               <div className="bg-amber-50 p-2.5 rounded-xl border border-amber-200 text-amber-900 text-xs font-bold">
-                प्रशासक लॉगिन (District Admin)
+                प्रशासक लॉगिन (जिला / विकासखण्ड एडमिन)
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                  <Building className="w-4 h-4 text-amber-600" />
+                  एडमिन स्तर चुनें (District / Block Admin): *
+                </label>
+                <select
+                  value={adminUsername}
+                  onChange={(e) => {
+                    setAdminUsername(e.target.value);
+                    setAdminPassword('');
+                    setErrorMsg('');
+                  }}
+                  className="w-full text-xs p-2.5 rounded-xl border-2 border-amber-200 bg-amber-50/40 focus:bg-white focus:border-amber-600 focus:outline-none font-bold text-slate-900 cursor-pointer"
+                >
+                  <option value="admin">🛡️ जिला एडमिन (District Admin — समस्त 5 ब्लॉक)</option>
+                  {BLOCK_ADMIN_ACCOUNTS.map(acc => (
+                    <option key={acc.id} value={acc.username}>
+                      🏢 ब्लॉक एडमिन — विकासखण्ड {acc.block}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -399,17 +422,26 @@ export default function NodalLogin({ onLoginSuccess }) {
                   type="text"
                   value={adminUsername}
                   onChange={(e) => setAdminUsername(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-slate-100 text-slate-600 font-mono font-bold"
+                  className="w-full text-xs p-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 font-mono font-bold focus:ring-2 focus:ring-amber-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
-                  <Lock className="w-4 h-4 text-amber-600" />
-                  एडमिन पासवर्ड (Password):
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Lock className="w-4 h-4 text-amber-600" />
+                    एडमिन पासवर्ड (Password):
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="text-[10px] text-amber-700 hover:underline font-medium"
+                  >
+                    {showPassword ? 'छुपाएं' : 'देखें'}
+                  </button>
+                </div>
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   placeholder="एडमिन पासवर्ड दर्ज करें"
                   value={adminPassword}
                   onChange={(e) => setAdminPassword(e.target.value)}

@@ -94,7 +94,7 @@ export default function Navbar({ officer, onLogout, activeTab, setActiveTab, onM
             </button>
           )}
 
-          {officer?.role !== 'admin' && (
+          {officer?.role !== 'admin' && officer?.role !== 'block_admin' && (
             <button
               onClick={() => setActiveTab('goswara')}
               className={`text-xs px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition ${
@@ -116,6 +116,10 @@ export default function Navbar({ officer, onLogout, activeTab, setActiveTab, onM
                   {officer.role === 'admin' ? (
                     <span className="text-[10px] bg-amber-400 text-slate-950 font-black px-1.5 py-0.2 rounded">
                       ADMIN
+                    </span>
+                  ) : officer.role === 'block_admin' ? (
+                    <span className="text-[10px] bg-emerald-400 text-slate-950 font-black px-1.5 py-0.2 rounded">
+                      ब्लॉक एडमिन
                     </span>
                   ) : (
                     <span className="text-[10px] bg-blue-500/50 text-blue-100 font-semibold px-1.5 py-0.2 rounded">

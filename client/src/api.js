@@ -2,7 +2,7 @@
 
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { DEFAULT_NODAL_OFFICERS } from './data/defaultOfficers';
-import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString, normalizeMonthString, monthsMatch } from './constants';
+import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString, normalizeMonthString, monthsMatch, BLOCK_ADMIN_ACCOUNTS } from './constants';
 
 const API_BASE = '/api';
 
@@ -285,25 +285,60 @@ export const API = {
   },
 
   async login(credentials) {
-    // Admin check
-    if (credentials.role === 'admin' || credentials.username === 'admin') {
-      if (credentials.password && credentials.password.trim() === 'admin#123') {
-        const adminOfficer = {
-          id: 'admin',
-          name: 'जिला प्रशासक (Admin)',
-          designation: 'कलेक्टर कार्यालय / एडमिन',
-          role: 'admin',
-          block: 'सभी विकासखण्ड',
-          district: 'कोण्डागांव',
-          panchayat: 'समस्त ग्राम पंचायत',
-          mobile: '9999999999',
-          selectedMonth: credentials.month || getCurrentMonthString()
-        };
-        localStorage.setItem('current_officer', JSON.stringify(adminOfficer));
-        return { success: true, officer: adminOfficer };
-      } else {
-        return { success: false, message: 'गलत एडमिन पासवर्ड! कृपया सही पासवर्ड दर्ज करें।' };
+    const rawUsername = (credentials.username || '').trim().toLowerCase();
+    const enteredAdminPass = (credentials.password || '').trim();
+
+    // Admin check (District Admin OR Block Admin)
+    if (credentials.role === 'admin' || rawUsername === 'admin' || BLOCK_ADMIN_ACCOUNTS.some(acc => acc.username === rawUsername)) {
+      // 1. District Admin (full access across all 5 blocks + Master Data + Delete)
+      if (!rawUsername || rawUsername === 'admin') {
+        if (enteredAdminPass === 'admin#123') {
+          const adminOfficer = {
+            id: 'admin',
+            name: 'जिला प्रशासक (Admin)',
+            designation: 'कलेक्टर कार्यालय / जिला एडमिन',
+            role: 'admin',
+            isDistrictAdmin: true,
+            isBlockAdmin: false,
+            canDelete: true,
+            block: 'सभी विकासखण्ड',
+            district: 'कोण्डागांव',
+            panchayat: 'समस्त ग्राम पंचायत',
+            mobile: '9999999999',
+            selectedMonth: credentials.month || getCurrentMonthString()
+          };
+          localStorage.setItem('current_officer', JSON.stringify(adminOfficer));
+          return { success: true, officer: adminOfficer };
+        }
+        return { success: false, message: 'गलत जिला एडमिन पासवर्ड! कृपया सही पासवर्ड दर्ज करें।' };
       }
+
+      // 2. Block Admin (strictly scoped to own block; NO delete permission; NO Master Data)
+      const blockAccount = BLOCK_ADMIN_ACCOUNTS.find(acc => acc.username === rawUsername);
+      if (blockAccount) {
+        if (enteredAdminPass === blockAccount.password) {
+          const blockAdminOfficer = {
+            id: blockAccount.id,
+            username: blockAccount.username,
+            name: blockAccount.name,
+            designation: blockAccount.designation,
+            role: 'block_admin',
+            isDistrictAdmin: false,
+            isBlockAdmin: true,
+            canDelete: false,
+            block: blockAccount.block,
+            district: 'कोण्डागांव',
+            panchayat: `समस्त ग्राम पंचायत (${blockAccount.block})`,
+            mobile: '',
+            selectedMonth: credentials.month || getCurrentMonthString()
+          };
+          localStorage.setItem('current_officer', JSON.stringify(blockAdminOfficer));
+          return { success: true, officer: blockAdminOfficer };
+        }
+        return { success: false, message: `गलत पासवर्ड! विकासखण्ड ${blockAccount.block} एडमिन का सही पासवर्ड दर्ज करें।` };
+      }
+
+      return { success: false, message: 'गलत एडमिन यूजरनेम! कृपया सूची से जिला या अपना विकासखण्ड चुनें।' };
     }
 
     // Nodal Officer Login
@@ -464,6 +499,10 @@ export const API = {
   },
 
   async deleteOfficer(id) {
+    const current = this.getCurrentOfficer();
+    if (current?.role === 'block_admin' || current?.canDelete === false) {
+      return { success: false, message: 'ब्लॉक एडमिन को नोडल अधिकारी हटाने (Delete) की अनुमति नहीं है।' };
+    }
     // 1. Try Supabase
     if (isSupabaseConfigured() && supabase) {
       try {
@@ -984,6 +1023,10 @@ export const API = {
   },
 
   async deleteInspection(type, id) {
+    const current = this.getCurrentOfficer();
+    if (current?.role === 'block_admin' || current?.canDelete === false) {
+      return { success: false, message: 'ब्लॉक एडमिन को निरीक्षण प्रविष्टि हटाने (Delete) की अनुमति नहीं है।' };
+    }
     // 1. Try Supabase
     if (isSupabaseConfigured() && supabase) {
       try {

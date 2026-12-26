@@ -58,7 +58,7 @@ export default function App() {
   };
 
   const handleSelectModule = (moduleKey) => {
-    if (officer?.role === 'admin') {
+    if (officer?.role === 'admin' || officer?.role === 'block_admin') {
       alert('एडमिन स्तर पर निरीक्षण फॉर्म प्रविष्टि की अनुमति नहीं है। यह सुविधा केवल क्षेत्रीय नोडल अधिकारियों हेतु उपलब्ध है।');
       return;
     }
@@ -86,7 +86,9 @@ export default function App() {
     window.dispatchEvent(new CustomEvent('inspections_updated', { detail: { month: newMonth } }));
   };
 
-  const isAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isDistrictAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isBlockAdmin = officer?.role === 'block_admin';
+  const isAdmin = isDistrictAdmin || isBlockAdmin;
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col selection:bg-blue-600 selection:text-white pb-16 sm:pb-6">

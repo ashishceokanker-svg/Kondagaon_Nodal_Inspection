@@ -4,7 +4,9 @@ import { API } from '../api';
 import AdminMasterDataModal from './AdminMasterDataModal';
 
 export default function Dashboard({ officer, onSelectModule, onViewGoswara, onViewDetail, onViewCompliance, onViewOfficers }) {
-  const isAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isDistrictAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+  const isBlockAdmin = officer?.role === 'block_admin';
+  const isAdmin = isDistrictAdmin || isBlockAdmin;
   const [stats, setStats] = useState(null);
   const [recentList, setRecentList] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -26,9 +28,11 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
   const loadDashboardData = async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const isAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+      const distAdmin = officer?.role === 'admin' || officer?.id === 'admin';
+      const blkAdmin = officer?.role === 'block_admin';
       const data = await API.getGoswaraSummary({
-        officerId: isAdmin ? '' : officer?.id,
+        officerId: (distAdmin || blkAdmin) ? '' : officer?.id,
+        block: blkAdmin ? (officer?.block || '') : '',
         month: officer?.selectedMonth || ''
       }, { forceRefresh });
       setStats(data);
@@ -128,7 +132,7 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <span className="text-[11px] bg-amber-400/20 text-amber-300 font-bold px-2.5 py-0.5 rounded-full border border-amber-400/30 inline-block mb-1.5">
-              {isAdmin ? 'जिला प्रशासन एडमिन' : 'क्षेत्रीय नोडल अधिकारी'}
+              {isDistrictAdmin ? 'जिला प्रशासन एडमिन' : isBlockAdmin ? `ब्लॉक एडमिन • ${officer?.block}` : 'क्षेत्रीय नोडल अधिकारी'}
             </span>
             <h2 className="text-lg sm:text-xl font-bold tracking-tight">
               नमस्ते, {officer?.name || (isAdmin ? 'जिला प्रशासक' : 'अधिकारी महोदय')}
@@ -221,11 +225,13 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
                       डायरेक्टरी
                     </span>
                     <h4 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-700 transition">
-                      नोडल अधिकारी प्रबंधन (Add / Edit / Delete)
+                      {isBlockAdmin ? 'नोडल अधिकारी प्रबंधन (Add / Edit)' : 'नोडल अधिकारी प्रबंधन (Add / Edit / Delete)'}
                     </h4>
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    जिले के समस्त नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें, विवरण सुधारें या हटाएं।
+                    {isBlockAdmin
+                      ? `विकासखण्ड ${officer?.block} के नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें या विवरण सुधारें।`
+                      : 'जिले के समस्त नोडल अधिकारियों की सूची देखें, नया अधिकारी जोड़ें, विवरण सुधारें या हटाएं।'}
                   </p>
                   <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-xl group-hover:bg-blue-600 group-hover:text-white transition">
                     <UserPlus className="w-3.5 h-3.5" />
@@ -296,7 +302,8 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
               </div>
             </div>
 
-            {/* 4. Master Data Management Card */}
+            {/* 4. Master Data Management Card (District Admin Only) */}
+            {isDistrictAdmin && (
             <div
               onClick={() => setShowMasterDataControl(true)}
               className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-indigo-200 hover:border-indigo-500 hover:shadow-md cursor-pointer transition flex items-start justify-between gap-3 group relative overflow-hidden active:scale-[0.99]"
@@ -325,6 +332,7 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
                 </div>
               </div>
             </div>
+            )}
           </div>
         </div>
       ) : (
