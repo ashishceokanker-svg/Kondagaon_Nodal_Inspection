@@ -628,6 +628,11 @@ export default function AdminOfficerManagement({ officer, onBack }) {
                 />
               </div>
 
+              {/* Historical data preservation guarantee */}
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl px-3 py-2 text-[11px] font-medium">
+                ✅ <strong>डेटा सुरक्षा:</strong> अधिकारी का नाम, मोबाइल नंबर या ग्राम पंचायत बदलने पर भी पूर्व में दर्ज किए गए सभी पुराने निरीक्षण रिकॉर्ड (गोसवारा, PDF एवं Excel) सुरक्षित व अपरिवर्तित रहेंगे।
+              </div>
+
               {/* Modal Actions */}
               <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
                 <button

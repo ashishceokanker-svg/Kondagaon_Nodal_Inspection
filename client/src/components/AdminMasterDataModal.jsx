@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { X, Lock, Key, Plus, Edit, Trash2, Check, AlertCircle, Building, GraduationCap, Search, Sliders, Save, Eye, EyeOff } from 'lucide-react';
-import { DISTRICT_BLOCKS, getPanchayatsForBlock } from '../constants';
+import { X, Lock, Key, Plus, Edit, Trash2, Check, AlertCircle, Building, GraduationCap, Search, Sliders, Save, Eye, EyeOff, ShieldCheck, RefreshCw } from 'lucide-react';
+import { DISTRICT_BLOCKS, getPanchayatsForBlock, BLOCK_ADMIN_ACCOUNTS } from '../constants';
 import {
   getAllSchoolsList,
   addCustomSchool,
@@ -53,6 +53,25 @@ export default function AdminMasterDataModal({ isOpen, onClose }) {
   const [visibilitySettings, setVisibilitySettings] = useState(() => API.getFormVisibilitySettings());
   const [savingVisibility, setSavingVisibility] = useState(false);
 
+  // Admin & Block Password Management State
+  const [authConfig, setAuthConfig] = useState(() => API.getAdminAuthConfig());
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authBusyId, setAuthBusyId] = useState('');
+  const [showReqPasswords, setShowReqPasswords] = useState({});
+  const [distPwForm, setDistPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [masterPwForm, setMasterPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [blockDirectPw, setBlockDirectPw] = useState({});
+  const [authMsg, setAuthMsg] = useState({ type: '', text: '' });
+
+  // Always refresh live auth config when modal opens (for live unlock password + pending request badge)
+  useEffect(() => {
+    if (isOpen) {
+      API.fetchAdminAuthConfig().then(cfg => {
+        if (cfg) setAuthConfig(cfg);
+      }).catch(() => {});
+    }
+  }, [isOpen]);
+
   // Update panchayat list when selectedBlock changes
   useEffect(() => {
     if (selectedBlock && selectedBlock !== 'ALL') {
@@ -74,6 +93,15 @@ export default function AdminMasterDataModal({ isOpen, onClose }) {
       return;
     }
 
+    if (activeTab === 'passwords') {
+      setAuthLoading(true);
+      API.fetchAdminAuthConfig()
+        .then(cfg => { if (cfg) setAuthConfig(cfg); })
+        .catch(() => {})
+        .finally(() => setAuthLoading(false));
+      return;
+    }
+
     if (activeTab === 'school') {
       const list = getAllSchoolsList(selectedBlock, selectedPanchayat, searchQuery);
       setItems(list);
@@ -85,13 +113,107 @@ export default function AdminMasterDataModal({ isOpen, onClose }) {
 
   if (!isOpen) return null;
 
-  const handlePasswordSubmit = (e) => {
+  const handlePasswordSubmit = async (e) => {
     e.preventDefault();
-    if (passwordInput.trim() === ADMIN_PASSWORD) {
+    const cfg = await API.fetchAdminAuthConfig();
+    if (cfg) setAuthConfig(cfg);
+    const expected = cfg?.masterDataPassword || ADMIN_PASSWORD;
+    if (passwordInput.trim() === expected) {
       setIsAuthenticated(true);
       setPasswordError('');
     } else {
       setPasswordError('गलत पासवर्ड! कृपया सही प्रशासकीय पासवर्ड दर्ज करें।');
+    }
+  };
+
+  const pendingPasswordRequests = (authConfig?.pendingBlockPasswordRequests || []).filter(r => r.status === 'pending');
+
+  const notifyAuth = (text, type = 'success') => {
+    setAuthMsg({ type, text });
+    setTimeout(() => setAuthMsg({ type: '', text: '' }), 5000);
+  };
+
+  const handleApproveReq = async (reqId) => {
+    setAuthBusyId(reqId);
+    const res = await API.approveBlockPasswordRequest(reqId);
+    setAuthBusyId('');
+    if (res.success) {
+      if (res.config) setAuthConfig(res.config);
+      notifyAuth(res.message, 'success');
+    } else {
+      notifyAuth(res.message || 'अनुमोदन में त्रुटि आई।', 'error');
+    }
+  };
+
+  const handleRejectReq = async (reqId) => {
+    setAuthBusyId(reqId);
+    const res = await API.rejectBlockPasswordRequest(reqId);
+    setAuthBusyId('');
+    if (res.success) {
+      if (res.config) setAuthConfig(res.config);
+      notifyAuth(res.message, 'success');
+    } else {
+      notifyAuth(res.message || 'अस्वीकार करने में त्रुटि आई।', 'error');
+    }
+  };
+
+  const handleChangeDistrictPw = async (e) => {
+    e.preventDefault();
+    if (distPwForm.next !== distPwForm.confirm) {
+      notifyAuth('नया पासवर्ड और पुष्टि पासवर्ड समान नहीं हैं।', 'error');
+      return;
+    }
+    setAuthBusyId('dist');
+    const res = await API.changeDistrictAdminPassword({
+      currentPassword: distPwForm.current,
+      newPassword: distPwForm.next
+    });
+    setAuthBusyId('');
+    if (res.success) {
+      if (res.config) setAuthConfig(res.config);
+      setDistPwForm({ current: '', next: '', confirm: '' });
+      notifyAuth(res.message, 'success');
+    } else {
+      notifyAuth(res.message || 'पासवर्ड बदलने में त्रुटि आई।', 'error');
+    }
+  };
+
+  const handleChangeMasterPw = async (e) => {
+    e.preventDefault();
+    if (masterPwForm.next !== masterPwForm.confirm) {
+      notifyAuth('नया पासवर्ड और पुष्टि पासवर्ड समान नहीं हैं।', 'error');
+      return;
+    }
+    setAuthBusyId('master');
+    const res = await API.changeMasterDataPassword({
+      currentPassword: masterPwForm.current,
+      newPassword: masterPwForm.next
+    });
+    setAuthBusyId('');
+    if (res.success) {
+      if (res.config) setAuthConfig(res.config);
+      setMasterPwForm({ current: '', next: '', confirm: '' });
+      notifyAuth(res.message, 'success');
+    } else {
+      notifyAuth(res.message || 'पासवर्ड बदलने में त्रुटि आई।', 'error');
+    }
+  };
+
+  const handleDirectBlockPw = async (username) => {
+    const newPassword = (blockDirectPw[username] || '').trim();
+    if (newPassword.length < 6) {
+      notifyAuth('नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।', 'error');
+      return;
+    }
+    setAuthBusyId(`blk-${username}`);
+    const res = await API.setBlockPasswordDirect({ username, newPassword });
+    setAuthBusyId('');
+    if (res.success) {
+      if (res.config) setAuthConfig(res.config);
+      setBlockDirectPw(prev => ({ ...prev, [username]: '' }));
+      notifyAuth(res.message, 'success');
+    } else {
+      notifyAuth(res.message || 'अपडेट में त्रुटि आई।', 'error');
     }
   };
 
@@ -309,43 +431,59 @@ export default function AdminMasterDataModal({ isOpen, onClose }) {
             )}
 
             {/* Main Tabs */}
-            <div className="flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200 gap-1">
+            <div className="flex flex-wrap bg-slate-100 p-1.5 rounded-2xl border border-slate-200 gap-1">
               <button
                 type="button"
                 onClick={() => { setActiveTab('school'); setShowAddForm(false); }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
+                className={`flex-1 min-w-[120px] py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                   activeTab === 'school' ? 'bg-white text-indigo-900 shadow-sm border border-slate-200' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <GraduationCap className="w-4 h-4 text-indigo-600" />
-                <span>शाला मास्टर डेटा</span>
+                <GraduationCap className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>शाला मास्टर</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setActiveTab('hostel'); setShowAddForm(false); }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
+                className={`flex-1 min-w-[120px] py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                   activeTab === 'hostel' ? 'bg-white text-emerald-900 shadow-sm border border-slate-200' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Building className="w-4 h-4 text-emerald-600" />
-                <span>छात्रावास / आश्रम मास्टर</span>
+                <Building className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>छात्रावास मास्टर</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => { setActiveTab('visibility'); setShowAddForm(false); }}
-                className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 ${
+                className={`flex-1 min-w-[120px] py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
                   activeTab === 'visibility' ? 'bg-white text-purple-900 shadow-sm border border-slate-200' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Sliders className="w-4 h-4 text-purple-600" />
-                <span>विशेष फ़ील्ड नियंत्रण</span>
+                <Sliders className="w-4 h-4 text-purple-600 shrink-0" />
+                <span>फ़ील्ड नियंत्रण</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setActiveTab('passwords'); setShowAddForm(false); }}
+                className={`flex-1 min-w-[130px] py-2 px-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  activeTab === 'passwords' ? 'bg-white text-amber-950 shadow-sm border border-amber-300' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Key className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>पासवर्ड / अनुमोदन</span>
+                {pendingPasswordRequests.length > 0 && (
+                  <span className="bg-red-600 text-white text-[10px] font-black px-1.5 py-0.2 rounded-full">
+                    {pendingPasswordRequests.length}
+                  </span>
+                )}
               </button>
             </div>
 
             {/* TAB 1 & TAB 2: SCHOOLS / HOSTELS MASTER DATA */}
-            {activeTab !== 'visibility' && (
+            {activeTab !== 'visibility' && activeTab !== 'passwords' && (
               <>
                 {/* Search & Filter Controls */}
                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-3">
@@ -826,6 +964,257 @@ export default function AdminMasterDataModal({ isOpen, onClose }) {
                     <span>{savingVisibility ? 'सहेज रहे हैं...' : 'सेटिंग्स सेव करें'}</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* TAB 4: ADMIN & BLOCK PASSWORD MANAGEMENT + APPROVALS */}
+            {activeTab === 'passwords' && (
+              <div className="space-y-5">
+                {authMsg.text && (
+                  <div className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                    authMsg.type === 'error'
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}>
+                    {authMsg.type === 'error'
+                      ? <AlertCircle className="w-4 h-4 shrink-0" />
+                      : <Check className="w-4 h-4 shrink-0" />}
+                    <span>{authMsg.text}</span>
+                  </div>
+                )}
+
+                {/* Section 1: Pending Block Admin Password Requests */}
+                <div className="bg-amber-50/70 border-2 border-amber-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-black text-sm text-amber-950 flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-amber-700" />
+                        <span>ब्लॉक पासवर्ड बदलाव अनुरोध (अनुमोदन हेतु)</span>
+                        {pendingPasswordRequests.length > 0 && (
+                          <span className="bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full">
+                            {pendingPasswordRequests.length} लंबित
+                          </span>
+                        )}
+                      </h4>
+                      <p className="text-[11px] text-amber-900 mt-0.5">
+                        जब तक जिला एडमिन <strong>अनुमोदित (Approve)</strong> नहीं करेंगे, ब्लॉक का पुराना पासवर्ड ही सक्रिय रहेगा।
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthLoading(true);
+                        API.fetchAdminAuthConfig().then(c => c && setAuthConfig(c)).finally(() => setAuthLoading(false));
+                      }}
+                      className="p-2 bg-white hover:bg-amber-100 rounded-xl border border-amber-300 text-amber-900 transition"
+                      title="अनुरोध रिफ्रेश करें"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${authLoading ? 'animate-spin' : ''}`} />
+                    </button>
+                  </div>
+
+                  {pendingPasswordRequests.length === 0 ? (
+                    <div className="bg-white rounded-xl border border-amber-200/80 p-4 text-center text-xs text-slate-500">
+                      वर्तमान में कोई लंबित ब्लॉक पासवर्ड बदलाव अनुरोध नहीं है।
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {pendingPasswordRequests.map(req => (
+                        <div key={req.id} className="bg-white rounded-xl border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                          <div className="space-y-1 text-xs">
+                            <div className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
+                              <span>विकासखण्ड: {req.block}</span>
+                              <span className="text-[10px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                                @{req.username}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                              <span>प्रस्तावित नया पासवर्ड:</span>
+                              <span className="font-mono font-bold bg-slate-50 border border-slate-200 px-2 py-0.5 rounded text-slate-900">
+                                {showReqPasswords[req.id] ? req.requestedPassword : '••••••••'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowReqPasswords(p => ({ ...p, [req.id]: !p[req.id] }))}
+                                className="text-blue-700 hover:underline font-semibold"
+                              >
+                                {showReqPasswords[req.id] ? 'छुपाएं' : 'देखें'}
+                              </button>
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              अनुरोध दिनांक: {req.requestedAt ? new Date(req.requestedAt).toLocaleString('hi-IN') : '-'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={authBusyId === req.id}
+                              onClick={() => handleApproveReq(req.id)}
+                              className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1 shadow-sm"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>अनुमोदित करें</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={authBusyId === req.id}
+                              onClick={() => handleRejectReq(req.id)}
+                              className="bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 border border-red-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>अस्वीकार</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: District Admin & Master Data Password Change */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* District Admin Login Password */}
+                  <form onSubmit={handleChangeDistrictPw} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 text-xs">
+                    <h4 className="font-bold text-sm text-indigo-950 flex items-center gap-1.5">
+                      <Lock className="w-4 h-4 text-indigo-600" />
+                      <span>जिला एडमिन (admin) पासवर्ड बदलें</span>
+                    </h4>
+                    <input
+                      type="password"
+                      required
+                      placeholder="वर्तमान पासवर्ड"
+                      value={distPwForm.current}
+                      onChange={e => setDistPwForm({ ...distPwForm, current: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="नया पासवर्ड (न्यूनतम 6 अक्षर)"
+                      value={distPwForm.next}
+                      onChange={e => setDistPwForm({ ...distPwForm, next: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="नया पासवर्ड पुष्टि करें"
+                      value={distPwForm.confirm}
+                      onChange={e => setDistPwForm({ ...distPwForm, confirm: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <button
+                      type="submit"
+                      disabled={authBusyId === 'dist'}
+                      className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-2 rounded-xl shadow-sm"
+                    >
+                      {authBusyId === 'dist' ? 'अपडेट हो रहा है...' : 'जिला एडमिन पासवर्ड अपडेट करें'}
+                    </button>
+                  </form>
+
+                  {/* Master Data Auth Password */}
+                  <form onSubmit={handleChangeMasterPw} className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5 text-xs">
+                    <h4 className="font-bold text-sm text-purple-950 flex items-center gap-1.5">
+                      <Key className="w-4 h-4 text-purple-600" />
+                      <span>मास्टर डेटा प्रबंधन पासवर्ड बदलें</span>
+                    </h4>
+                    <input
+                      type="password"
+                      required
+                      placeholder="वर्तमान मास्टर डेटा पासवर्ड"
+                      value={masterPwForm.current}
+                      onChange={e => setMasterPwForm({ ...masterPwForm, current: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="नया पासवर्ड (न्यूनतम 6 अक्षर)"
+                      value={masterPwForm.next}
+                      onChange={e => setMasterPwForm({ ...masterPwForm, next: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      placeholder="नया पासवर्ड पुष्टि करें"
+                      value={masterPwForm.confirm}
+                      onChange={e => setMasterPwForm({ ...masterPwForm, confirm: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                    />
+                    <button
+                      type="submit"
+                      disabled={authBusyId === 'master'}
+                      className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold py-2 rounded-xl shadow-sm"
+                    >
+                      {authBusyId === 'master' ? 'अपडेट हो रहा है...' : 'मास्टर डेटा पासवर्ड अपडेट करें'}
+                    </button>
+                  </form>
+                </div>
+
+                {/* Section 3: Direct Reset for 5 Block Admins */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                  <h4 className="font-bold text-sm text-slate-900">
+                    पांचों ब्लॉक एडमिन खाते (सीधे रीसेट विकल्प)
+                  </h4>
+                  <div className="divide-y divide-slate-200 bg-white rounded-xl border border-slate-200">
+                    {BLOCK_ADMIN_ACCOUNTS.map(acc => {
+                      const hasPending = pendingPasswordRequests.some(r => r.username === acc.username);
+                      return (
+                        <div key={acc.id} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900">{acc.block}</span>
+                            <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-600">@{acc.username}</span>
+                            {hasPending && (
+                              <span className="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded font-bold">
+                                अनुरोध लंबित
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="password"
+                              placeholder="नया पासवर्ड (6+ अक्षर)"
+                              value={blockDirectPw[acc.username] || ''}
+                              onChange={e => setBlockDirectPw(prev => ({ ...prev, [acc.username]: e.target.value }))}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono w-44"
+                            />
+                            <button
+                              type="button"
+                              disabled={authBusyId === `blk-${acc.username}`}
+                              onClick={() => handleDirectBlockPw(acc.username)}
+                              className="bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white font-bold px-3 py-1.5 rounded-lg text-[11px] shrink-0"
+                            >
+                              {authBusyId === `blk-${acc.username}` ? '...' : 'सेट करें'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Section 4: Recent History */}
+                {(authConfig?.history || []).length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+                    <h4 className="font-bold text-xs text-slate-700">हालिया पासवर्ड बदलाव / अनुमोदन इतिहास</h4>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
+                      {authConfig.history.slice(0, 10).map((h, i) => (
+                        <div key={h.id || i} className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-100">
+                          <span className="text-slate-800 font-medium">{h.note}</span>
+                          <span className="text-slate-400 shrink-0 text-[10px]">
+                            {h.at ? new Date(h.at).toLocaleString('hi-IN') : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

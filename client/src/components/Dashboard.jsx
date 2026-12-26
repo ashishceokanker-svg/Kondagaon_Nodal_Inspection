@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Baby, GraduationCap, Building, Wheat, Landmark, Activity, Home, FileSpreadsheet, ChevronRight, Clock, PlusCircle, MapPin, CheckCircle, AlertTriangle, ClipboardCheck, Users, UserPlus, RefreshCw, Sliders, HardHat, Database } from 'lucide-react';
+import { Baby, GraduationCap, Building, Wheat, Landmark, Activity, Home, FileSpreadsheet, ChevronRight, Clock, PlusCircle, MapPin, CheckCircle, AlertTriangle, ClipboardCheck, Users, UserPlus, RefreshCw, Sliders, HardHat, Database, Key, Lock, X } from 'lucide-react';
 import { API } from '../api';
 import AdminMasterDataModal from './AdminMasterDataModal';
 
@@ -11,6 +11,53 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
   const [recentList, setRecentList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showMasterDataControl, setShowMasterDataControl] = useState(false);
+  const [authConfig, setAuthConfig] = useState(() => API.getAdminAuthConfig());
+  const [showBlockPwModal, setShowBlockPwModal] = useState(false);
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [pwMsg, setPwMsg] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    API.fetchAdminAuthConfig().then(c => c && setAuthConfig(c)).catch(() => {});
+    const onAuthUpdated = (e) => { if (e.detail) setAuthConfig(e.detail); };
+    window.addEventListener('admin_auth_updated', onAuthUpdated);
+    return () => window.removeEventListener('admin_auth_updated', onAuthUpdated);
+  }, [isAdmin]);
+
+  const pendingReqCount = (authConfig?.pendingBlockPasswordRequests || []).filter(r => r.status === 'pending').length;
+  const myPendingReq = isBlockAdmin
+    ? (authConfig?.pendingBlockPasswordRequests || []).find(r => r.username === officer?.username && r.status === 'pending')
+    : null;
+
+  const handleSubmitBlockPwRequest = async (e) => {
+    e.preventDefault();
+    if (pwForm.next !== pwForm.confirm) {
+      setPwMsg({ type: 'error', text: 'नया पासवर्ड और पुष्टि पासवर्ड समान नहीं हैं।' });
+      return;
+    }
+    setPwSubmitting(true);
+    setPwMsg({ type: '', text: '' });
+    try {
+      const res = await API.requestBlockPasswordChange({
+        username: officer?.username,
+        block: officer?.block,
+        currentPassword: pwForm.current,
+        newPassword: pwForm.next,
+        requestedBy: officer?.name
+      });
+      if (res.success) {
+        setPwMsg({ type: 'success', text: res.message });
+        setPwForm({ current: '', next: '', confirm: '' });
+        const fresh = await API.fetchAdminAuthConfig();
+        if (fresh) setAuthConfig(fresh);
+      } else {
+        setPwMsg({ type: 'error', text: res.message || 'अनुरोध भेजने में समस्या आई।' });
+      }
+    } finally {
+      setPwSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     loadDashboardData(false);
@@ -313,20 +360,62 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
                   <Database className="w-7 h-7" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[10px] bg-indigo-100 text-indigo-900 font-black px-2 py-0.5 rounded">
                       मास्टर डेटा
                     </span>
                     <h4 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-indigo-700 transition">
                       मास्टर डेटा प्रबंधन
                     </h4>
+                    {pendingReqCount > 0 && (
+                      <span className="text-[10px] bg-red-600 text-white font-black px-2 py-0.5 rounded-full animate-pulse">
+                        {pendingReqCount} पासवर्ड अनुरोध लंबित
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-500 mt-1">
-                    जिले की समस्त शालाओं एवं छात्रावासों की सूची देखें, नया जोड़ें, संशोधित करें, हटाएं एवं विशेष फ़ील्ड दृश्यता नियंत्रित करें।
+                    शाला/छात्रावास मास्टर डेटा, फ़ील्ड नियंत्रण, जिला एडमिन पासवर्ड बदलाव एवं ब्लॉक पासवर्ड अनुमोदन।
                   </p>
                   <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-xl group-hover:bg-indigo-600 group-hover:text-white transition">
                     <Database className="w-3.5 h-3.5" />
                     <span>मास्टर डेटा खोलें</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            )}
+
+            {/* 4b. Block Admin Password Change Request Card (Requires District Admin Approval) */}
+            {isBlockAdmin && (
+            <div
+              onClick={() => { setPwMsg({ type: '', text: '' }); setShowBlockPwModal(true); }}
+              className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-purple-200 hover:border-purple-500 hover:shadow-md cursor-pointer transition flex items-start justify-between gap-3 group relative overflow-hidden active:scale-[0.99]"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-700 text-white shadow-md shrink-0 group-hover:scale-105 transition">
+                  <Key className="w-7 h-7" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] bg-purple-100 text-purple-900 font-black px-2 py-0.5 rounded">
+                      सुरक्षा
+                    </span>
+                    <h4 className="text-sm sm:text-base font-bold text-slate-900 group-hover:text-purple-700 transition">
+                      पासवर्ड बदलाव अनुरोध
+                    </h4>
+                    {myPendingReq && (
+                      <span className="text-[10px] bg-amber-100 text-amber-900 border border-amber-300 font-bold px-2 py-0.5 rounded-full">
+                        अनुमोदन लंबित
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    विकासखण्ड {officer?.block} एडमिन पासवर्ड बदलने का अनुरोध भेजें। जिला एडमिन के अनुमोदन के बाद ही नया पासवर्ड लागू होगा।
+                  </p>
+                  <div className="mt-3 inline-flex items-center gap-1.5 text-xs font-bold text-purple-700 bg-purple-50 px-3 py-1.5 rounded-xl group-hover:bg-purple-600 group-hover:text-white transition">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>पासवर्ड बदलाव अनुरोध भेजें</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </div>
                 </div>
@@ -387,8 +476,109 @@ export default function Dashboard({ officer, onSelectModule, onViewGoswara, onVi
       {/* Admin Master Data Management & Field Control Modal */}
       <AdminMasterDataModal
         isOpen={showMasterDataControl}
-        onClose={() => setShowMasterDataControl(false)}
+        onClose={() => {
+          setShowMasterDataControl(false);
+          if (isAdmin) API.fetchAdminAuthConfig().then(c => c && setAuthConfig(c)).catch(() => {});
+        }}
       />
+
+      {/* Block Admin Password Change Request Modal */}
+      {isBlockAdmin && showBlockPwModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full overflow-hidden">
+            <div className="bg-gradient-to-r from-purple-800 to-indigo-900 text-white p-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Key className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h3 className="text-sm font-bold">ब्लॉक एडमिन पासवर्ड बदलाव अनुरोध</h3>
+                  <p className="text-[11px] text-purple-200">विकासखण्ड: {officer?.block} (@{officer?.username})</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBlockPwModal(false)}
+                className="p-1 hover:bg-white/20 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitBlockPwRequest} className="p-4 space-y-3 text-xs">
+              <div className="bg-amber-50 border border-amber-200 text-amber-950 rounded-xl p-2.5 text-[11px] font-medium">
+                🔒 सुरक्षा नियम: नया पासवर्ड तभी सक्रिय होगा जब <strong>जिला एडमिन (admin)</strong> मास्टर डेटा प्रबंधन से इसे <strong>अनुमोदित (Approve)</strong> करेंगे। तब तक आपका पुराना पासवर्ड ही काम करेगा।
+              </div>
+
+              {myPendingReq && (
+                <div className="bg-blue-50 border border-blue-200 text-blue-900 rounded-xl p-2.5 text-[11px] font-semibold">
+                  ⏳ आपका पिछला अनुरोध ({myPendingReq.requestedAt ? new Date(myPendingReq.requestedAt).toLocaleString('hi-IN') : ''}) जिला एडमिन के अनुमोदन हेतु लंबित है। नया अनुरोध भेजने पर पिछला अनुरोध अपडेट हो जाएगा।
+                </div>
+              )}
+
+              {pwMsg.text && (
+                <div className={`rounded-xl p-2.5 text-[11px] font-bold border ${
+                  pwMsg.type === 'error'
+                    ? 'bg-red-50 border-red-200 text-red-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}>
+                  {pwMsg.text}
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">वर्तमान पासवर्ड *</label>
+                <input
+                  type="password"
+                  required
+                  value={pwForm.current}
+                  onChange={e => setPwForm({ ...pwForm, current: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">नया पासवर्ड (न्यूनतम 6 अक्षर) *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwForm.next}
+                  onChange={e => setPwForm({ ...pwForm, next: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">नया पासवर्ड पुष्टि करें *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={pwForm.confirm}
+                  onChange={e => setPwForm({ ...pwForm, confirm: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setShowBlockPwModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                >
+                  बंद करें
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSubmitting}
+                  className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 disabled:opacity-50 text-white font-bold shadow"
+                >
+                  {pwSubmitting ? 'भेजा जा रहा है...' : 'अनुमोदन हेतु अनुरोध भेजें'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

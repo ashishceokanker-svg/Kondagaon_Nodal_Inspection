@@ -27,9 +27,11 @@ export default function AdminFieldControlModal({ isOpen, onClose }) {
 
   if (!isOpen) return null;
 
-  const handleUnlock = (e) => {
+  const handleUnlock = async (e) => {
     e.preventDefault();
-    if (password.trim() === SPECIAL_PASSWORD) {
+    const cfg = await API.fetchAdminAuthConfig();
+    const expected = cfg?.masterDataPassword || SPECIAL_PASSWORD;
+    if (password.trim() === expected) {
       setIsUnlocked(true);
       setAuthError('');
     } else {

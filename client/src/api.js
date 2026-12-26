@@ -107,6 +107,31 @@ export const DEFAULT_FORM_VISIBILITY = {
   hideAwasMaterials: true,
 };
 
+export const DEFAULT_ADMIN_AUTH_CONFIG = {
+  districtAdminPassword: 'admin#123',
+  masterDataPassword: 'ashish#123',
+  blockPasswords: BLOCK_ADMIN_ACCOUNTS.reduce((acc, item) => {
+    acc[item.username] = item.password;
+    return acc;
+  }, {}),
+  pendingBlockPasswordRequests: [],
+  history: []
+};
+
+function mergeAdminAuthConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    districtAdminPassword: src.districtAdminPassword || DEFAULT_ADMIN_AUTH_CONFIG.districtAdminPassword,
+    masterDataPassword: src.masterDataPassword || DEFAULT_ADMIN_AUTH_CONFIG.masterDataPassword,
+    blockPasswords: {
+      ...DEFAULT_ADMIN_AUTH_CONFIG.blockPasswords,
+      ...(src.blockPasswords && typeof src.blockPasswords === 'object' ? src.blockPasswords : {})
+    },
+    pendingBlockPasswordRequests: Array.isArray(src.pendingBlockPasswordRequests) ? src.pendingBlockPasswordRequests : [],
+    history: Array.isArray(src.history) ? src.history : []
+  };
+}
+
 // Helper to convert inspection DB row to frontend object
 function mapDbRowToInspection(row) {
   if (!row) return null;
@@ -288,11 +313,13 @@ export const API = {
     const rawUsername = (credentials.username || '').trim().toLowerCase();
     const enteredAdminPass = (credentials.password || '').trim();
 
-    // Admin check (District Admin OR Block Admin)
+    // Admin check (District Admin OR Block Admin — reads live passwords from Supabase admin_auth_config)
     if (credentials.role === 'admin' || rawUsername === 'admin' || BLOCK_ADMIN_ACCOUNTS.some(acc => acc.username === rawUsername)) {
-      // 1. District Admin (full access across all 5 blocks + Master Data + Delete)
+      const authConfig = await this.fetchAdminAuthConfig();
+
+      // 1. District Admin (full access across all 5 blocks + Master Data + Delete + Password Approvals)
       if (!rawUsername || rawUsername === 'admin') {
-        if (enteredAdminPass === 'admin#123') {
+        if (enteredAdminPass === (authConfig.districtAdminPassword || 'admin#123')) {
           const adminOfficer = {
             id: 'admin',
             name: 'जिला प्रशासक (Admin)',
@@ -316,7 +343,8 @@ export const API = {
       // 2. Block Admin (strictly scoped to own block; NO delete permission; NO Master Data)
       const blockAccount = BLOCK_ADMIN_ACCOUNTS.find(acc => acc.username === rawUsername);
       if (blockAccount) {
-        if (enteredAdminPass === blockAccount.password) {
+        const expectedBlockPass = authConfig.blockPasswords?.[blockAccount.username] || blockAccount.password;
+        if (enteredAdminPass === expectedBlockPass) {
           const blockAdminOfficer = {
             id: blockAccount.id,
             username: blockAccount.username,
@@ -624,9 +652,242 @@ export const API = {
     return { success: true, settings: updated };
   },
 
+  // Admin & Block Admin Password Configuration + Approval Workflow (Stored in Supabase masters row id='admin_auth_config')
+  getAdminAuthConfig() {
+    try {
+      const cached = localStorage.getItem('admin_auth_config');
+      if (cached) return mergeAdminAuthConfig(JSON.parse(cached));
+    } catch (e) {}
+    return mergeAdminAuthConfig(null);
+  },
+
+  async fetchAdminAuthConfig() {
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        const { data, error } = await supabase
+          .from('masters')
+          .select('panchayats')
+          .eq('id', 'admin_auth_config')
+          .maybeSingle();
+        if (!error && data && data.panchayats) {
+          const cfg = mergeAdminAuthConfig(data.panchayats);
+          safeSetLocalStorage('admin_auth_config', cfg);
+          return cfg;
+        }
+      } catch (err) {
+        console.warn('Supabase fetchAdminAuthConfig failed:', err);
+      }
+    }
+    return this.getAdminAuthConfig();
+  },
+
+  async saveAdminAuthConfig(nextConfig) {
+    const merged = mergeAdminAuthConfig(nextConfig);
+    safeSetLocalStorage('admin_auth_config', merged);
+    if (isSupabaseConfigured() && supabase) {
+      const { error } = await supabase.from('masters').upsert({
+        id: 'admin_auth_config',
+        district: 'config',
+        blocks: [],
+        panchayats: merged,
+        updated_at: new Date().toISOString()
+      });
+      if (error) {
+        console.warn('Supabase saveAdminAuthConfig error:', error);
+        return { success: false, message: 'क्लाउड पर पासवर्ड सेटिंग सेव करने में त्रुटि आई। कृपया इंटरनेट जांचें।' };
+      }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('admin_auth_updated', { detail: merged }));
+    } catch (e) {}
+    return { success: true, config: merged };
+  },
+
+  async requestBlockPasswordChange({ username, block, currentPassword, newPassword, requestedBy }) {
+    const u = (username || '').trim().toLowerCase();
+    const blockAccount = BLOCK_ADMIN_ACCOUNTS.find(a => a.username === u);
+    if (!blockAccount) {
+      return { success: false, message: 'अमान्य ब्लॉक एडमिन खाता।' };
+    }
+    if (!newPassword || newPassword.trim().length < 6) {
+      return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
+    }
+    const cfg = await this.fetchAdminAuthConfig();
+    const activePass = cfg.blockPasswords?.[u] || blockAccount.password;
+    if ((currentPassword || '').trim() !== activePass) {
+      return { success: false, message: 'वर्तमान पासवर्ड गलत है! कृपया सही वर्तमान पासवर्ड दर्ज करें।' };
+    }
+    if (newPassword.trim() === activePass) {
+      return { success: false, message: 'नया पासवर्ड वर्तमान पासवर्ड से अलग होना चाहिए।' };
+    }
+
+    const reqId = `pwreq-${Date.now()}-${Math.round(Math.random() * 1000)}`;
+    // Keep one active pending request per block (replace older pending request for same block)
+    const remaining = (cfg.pendingBlockPasswordRequests || []).filter(
+      r => !(r.username === u && r.status === 'pending')
+    );
+    const newReq = {
+      id: reqId,
+      username: u,
+      block: block || blockAccount.block,
+      requestedPassword: newPassword.trim(),
+      requestedBy: requestedBy || blockAccount.name,
+      requestedAt: new Date().toISOString(),
+      status: 'pending'
+    };
+    const nextCfg = {
+      ...cfg,
+      pendingBlockPasswordRequests: [newReq, ...remaining]
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return {
+      success: true,
+      request: newReq,
+      message: 'आपका पासवर्ड बदलाव अनुरोध जिला एडमिन के अनुमोदन (Approval) हेतु भेज दिया गया है। अनुमोदन के बाद ही नया पासवर्ड लागू होगा।'
+    };
+  },
+
+  async approveBlockPasswordRequest(requestId) {
+    const cfg = await this.fetchAdminAuthConfig();
+    const target = (cfg.pendingBlockPasswordRequests || []).find(r => r.id === requestId && r.status === 'pending');
+    if (!target) {
+      return { success: false, message: 'यह अनुरोध पहले ही निष्पादित हो चुका है या उपलब्ध नहीं है।' };
+    }
+    const nextBlockPasswords = {
+      ...cfg.blockPasswords,
+      [target.username]: target.requestedPassword
+    };
+    const remaining = (cfg.pendingBlockPasswordRequests || []).filter(r => r.id !== requestId);
+    const historyEntry = {
+      id: target.id,
+      action: 'block_password_approved',
+      block: target.block,
+      username: target.username,
+      status: 'approved',
+      at: new Date().toISOString(),
+      note: `विकासखण्ड ${target.block} का नया पासवर्ड अनुमोदित कर लागू किया गया।`
+    };
+    const nextCfg = {
+      ...cfg,
+      blockPasswords: nextBlockPasswords,
+      pendingBlockPasswordRequests: remaining,
+      history: [historyEntry, ...(cfg.history || [])].slice(0, 30)
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return { success: true, config: saveRes.config, message: `विकासखण्ड ${target.block} का नया पासवर्ड सफलतापूर्वक अनुमोदित एवं लागू हो गया!` };
+  },
+
+  async rejectBlockPasswordRequest(requestId) {
+    const cfg = await this.fetchAdminAuthConfig();
+    const target = (cfg.pendingBlockPasswordRequests || []).find(r => r.id === requestId && r.status === 'pending');
+    if (!target) {
+      return { success: false, message: 'यह अनुरोध उपलब्ध नहीं है।' };
+    }
+    const remaining = (cfg.pendingBlockPasswordRequests || []).filter(r => r.id !== requestId);
+    const historyEntry = {
+      id: target.id,
+      action: 'block_password_rejected',
+      block: target.block,
+      username: target.username,
+      status: 'rejected',
+      at: new Date().toISOString(),
+      note: `विकासखण्ड ${target.block} का पासवर्ड बदलाव अनुरोध अस्वीकार किया गया (पुराना पासवर्ड जारी)।`
+    };
+    const nextCfg = {
+      ...cfg,
+      pendingBlockPasswordRequests: remaining,
+      history: [historyEntry, ...(cfg.history || [])].slice(0, 30)
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return { success: true, config: saveRes.config, message: `विकासखण्ड ${target.block} का अनुरोध अस्वीकार कर दिया गया। पुराना पासवर्ड सक्रिय रहेगा।` };
+  },
+
+  async setBlockPasswordDirect({ username, newPassword }) {
+    const u = (username || '').trim().toLowerCase();
+    const blockAccount = BLOCK_ADMIN_ACCOUNTS.find(a => a.username === u);
+    if (!blockAccount) return { success: false, message: 'अमान्य ब्लॉक।' };
+    if (!newPassword || newPassword.trim().length < 6) {
+      return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
+    }
+    const cfg = await this.fetchAdminAuthConfig();
+    const nextCfg = {
+      ...cfg,
+      blockPasswords: { ...cfg.blockPasswords, [u]: newPassword.trim() },
+      pendingBlockPasswordRequests: (cfg.pendingBlockPasswordRequests || []).filter(r => r.username !== u),
+      history: [{
+        id: `adm-${Date.now()}`,
+        action: 'block_password_reset',
+        block: blockAccount.block,
+        username: u,
+        status: 'updated',
+        at: new Date().toISOString(),
+        note: `जिला एडमिन द्वारा विकासखण्ड ${blockAccount.block} का पासवर्ड सीधे अपडेट किया गया।`
+      }, ...(cfg.history || [])].slice(0, 30)
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return { success: true, config: saveRes.config, message: `विकासखण्ड ${blockAccount.block} का पासवर्ड सफलतापूर्वक अपडेट हो गया!` };
+  },
+
+  async changeDistrictAdminPassword({ currentPassword, newPassword }) {
+    if (!newPassword || newPassword.trim().length < 6) {
+      return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
+    }
+    const cfg = await this.fetchAdminAuthConfig();
+    if ((currentPassword || '').trim() !== cfg.districtAdminPassword) {
+      return { success: false, message: 'वर्तमान जिला एडमिन पासवर्ड गलत है!' };
+    }
+    const nextCfg = {
+      ...cfg,
+      districtAdminPassword: newPassword.trim(),
+      history: [{
+        id: `dist-${Date.now()}`,
+        action: 'district_password_changed',
+        block: 'जिला एडमिन',
+        username: 'admin',
+        status: 'updated',
+        at: new Date().toISOString(),
+        note: 'जिला एडमिन (admin) लॉगिन पासवर्ड बदला गया।'
+      }, ...(cfg.history || [])].slice(0, 30)
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return { success: true, config: saveRes.config, message: 'जिला एडमिन (admin) लॉगिन पासवर्ड सफलतापूर्वक बदल दिया गया!' };
+  },
+
+  async changeMasterDataPassword({ currentPassword, newPassword }) {
+    if (!newPassword || newPassword.trim().length < 6) {
+      return { success: false, message: 'नया पासवर्ड कम से कम 6 अक्षरों का होना चाहिए।' };
+    }
+    const cfg = await this.fetchAdminAuthConfig();
+    if ((currentPassword || '').trim() !== cfg.masterDataPassword) {
+      return { success: false, message: 'वर्तमान मास्टर डेटा पासवर्ड गलत है!' };
+    }
+    const nextCfg = {
+      ...cfg,
+      masterDataPassword: newPassword.trim(),
+      history: [{
+        id: `mdata-${Date.now()}`,
+        action: 'master_password_changed',
+        block: 'मास्टर डेटा ऑथ',
+        username: 'master_data',
+        status: 'updated',
+        at: new Date().toISOString(),
+        note: 'मास्टर डेटा प्रबंधन (Master Data Auth) पासवर्ड बदला गया।'
+      }, ...(cfg.history || [])].slice(0, 30)
+    };
+    const saveRes = await this.saveAdminAuthConfig(nextCfg);
+    if (!saveRes.success) return saveRes;
+    return { success: true, config: saveRes.config, message: 'मास्टर डेटा प्रबंधन पासवर्ड सफलतापूर्वक बदल दिया गया!' };
+  },
+
   async refreshAllData() {
-    // 1. Fetch latest visibility settings from Supabase
+    // 1. Fetch latest visibility settings & admin auth config from Supabase
     await this.fetchFormVisibilitySettings();
+    await this.fetchAdminAuthConfig();
 
     // 2. Fetch latest masters
     try {
