@@ -23,6 +23,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const [allRemarksLoading, setAllRemarksLoading] = useState(false);
   const [monthlyData, setMonthlyData] = useState(null);
   const [monthlyLoading, setMonthlyLoading] = useState(false);
+  const [monthlyOfficerSearch, setMonthlyOfficerSearch] = useState('');
 
   // Filters: Locked to block for Block Admin, locked to officer panchayats for Nodal Officer
   const defaultMonth = officer?.selectedMonth || getCurrentMonthString();
@@ -653,11 +654,32 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       {/* Printable Report View (Visible during print or on screen) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 printable-report-card">
         
-        {/* Web View: Dynamic header pill */}
-        <div className="no-print flex justify-center mb-4">
-          <span className="inline-block bg-blue-900 text-white text-xs sm:text-sm font-extrabold px-5 py-1.5 rounded-full uppercase tracking-wider shadow-sm">
+        {/* Web View: Title pill + Excel & PDF buttons ALWAYS on ONE top line */}
+        <div className="no-print flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
+          <span className="inline-block bg-blue-900 text-white text-xs sm:text-sm font-extrabold px-4 py-1.5 rounded-full uppercase tracking-wider shadow-sm whitespace-nowrap">
             {activeSubTab === 'monthly' ? 'माहवार समेकित गोसवारा (सभी माह)' : 'ग्राम पंचायतवार समेकित गोसवारा'}
           </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleDownloadExcel}
+              disabled={excelLoading}
+              className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition whitespace-nowrap"
+              title="ऑफिशियल मल्टी-शीट एक्सेल डाउनलोड करें"
+            >
+              <Download className={`w-3.5 h-3.5 ${excelLoading ? 'animate-bounce' : ''}`} />
+              <span>{excelLoading ? 'एक्सेल बन रहा है...' : 'एक्सेल डाउनलोड (.xlsx)'}</span>
+            </button>
+
+            <button
+              onClick={handlePrint}
+              className="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition whitespace-nowrap"
+              title="प्रिंट या पीडीएफ सुरक्षित करें"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>प्रिंट / PDF</span>
+            </button>
+          </div>
         </div>
 
         {/* Print / PDF Only: Full Official Header */}
@@ -696,78 +718,54 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           </div>
         </div>
 
-        {/* Mode Selector Tabs & Action Buttons (Hidden in Print) */}
-        <div className="flex flex-wrap items-center justify-between border-b border-slate-200 mb-4 pb-1 no-print gap-2">
-          <div className="flex flex-wrap items-center gap-1 text-xs font-bold">
+        {/* Mode Selector Tabs (Hidden in Print) */}
+        <div className="flex flex-wrap items-center border-b border-slate-200 mb-4 pb-1 no-print gap-1 text-xs font-bold">
+          <button
+            onClick={() => setActiveSubTab('summary')}
+            className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
+              activeSubTab === 'summary'
+                ? 'border-blue-700 text-blue-800'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>1. ग्राम पंचायतवार समेकित गोसवारा</span>
+          </button>
+          <button
+            onClick={() => setActiveSubTab('facility')}
+            className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
+              activeSubTab === 'facility'
+                ? 'border-blue-700 text-blue-800'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <Building className="w-4 h-4" />
+            <span>2. सुविधावार विस्तृत पंजी</span>
+          </button>
+          <button
+            onClick={() => setActiveSubTab('remarks')}
+            className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
+              activeSubTab === 'remarks'
+                ? 'border-amber-600 text-amber-900 bg-amber-50/60'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4 text-amber-700" />
+            <span>3. समस्त टीप एवं सुधार निर्देश (All Remarks)</span>
+          </button>
+          {isAdmin && (
             <button
-              onClick={() => setActiveSubTab('summary')}
+              onClick={() => setActiveSubTab('monthly')}
               className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
-                activeSubTab === 'summary'
-                  ? 'border-blue-700 text-blue-800'
+                activeSubTab === 'monthly'
+                  ? 'border-indigo-700 text-indigo-900 bg-indigo-50/70'
                   : 'border-transparent text-slate-500 hover:text-slate-700'
               }`}
             >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>1. ग्राम पंचायतवार समेकित गोसवारा</span>
+              <Calendar className="w-4 h-4 text-indigo-700" />
+              <span>4. माहवार गोसवारा (Month-wise)</span>
             </button>
-            <button
-              onClick={() => setActiveSubTab('facility')}
-              className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
-                activeSubTab === 'facility'
-                  ? 'border-blue-700 text-blue-800'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <Building className="w-4 h-4" />
-              <span>2. सुविधावार विस्तृत पंजी</span>
-            </button>
-            <button
-              onClick={() => setActiveSubTab('remarks')}
-              className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
-                activeSubTab === 'remarks'
-                  ? 'border-amber-600 text-amber-900 bg-amber-50/60'
-                  : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <MessageSquare className="w-4 h-4 text-amber-700" />
-              <span>3. समस्त टीप एवं सुधार निर्देश (All Remarks)</span>
-            </button>
-            {isAdmin && (
-              <button
-                onClick={() => setActiveSubTab('monthly')}
-                className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
-                  activeSubTab === 'monthly'
-                    ? 'border-indigo-700 text-indigo-900 bg-indigo-50/70'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                <Calendar className="w-4 h-4 text-indigo-700" />
-                <span>4. माहवार गोसवारा (Month-wise)</span>
-              </button>
-            )}
-          </div>
-
-          {/* Action buttons beside All Remarks */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleDownloadExcel}
-              disabled={excelLoading}
-              className="bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
-              title="ऑफिशियल मल्टी-शीट एक्सेल डाउनलोड करें"
-            >
-              <Download className={`w-3.5 h-3.5 ${excelLoading ? 'animate-bounce' : ''}`} />
-              <span>{excelLoading ? 'एक्सेल बन रहा है...' : 'एक्सेल डाउनलोड (.xlsx)'}</span>
-            </button>
-
-            <button
-              onClick={handlePrint}
-              className="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold py-1.5 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
-              title="प्रिंट या पीडीएफ सुरक्षित करें"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>प्रिंट / PDF</span>
-            </button>
-          </div>
+          )}
         </div>
 
         {/* VIEW 1: PANCHAYAT GOSWARA TABLE */}
@@ -1292,6 +1290,91 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                     </table>
                   </div>
                 </div>
+
+                {/* D. Nodal Officer × Month Matrix */}
+                {Array.isArray(monthlyData.officerStats) && monthlyData.officerStats.length > 0 && (() => {
+                  const q = monthlyOfficerSearch.toLowerCase().trim();
+                  const filteredMonthlyOfficers = q
+                    ? monthlyData.officerStats.filter(o =>
+                        (o.name || '').toLowerCase().includes(q) ||
+                        (o.designation || '').toLowerCase().includes(q) ||
+                        (o.panchayat || '').toLowerCase().includes(q) ||
+                        (o.mobile || '').includes(q)
+                      )
+                    : monthlyData.officerStats;
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <h4 className="text-xs sm:text-sm font-black text-slate-800">
+                          {(!isBlockAdmin && (!filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड'))
+                            ? `घ. नोडल अधिकारीवार माहवार गोसवारा (${filteredMonthlyOfficers.length} अधिकारी)`
+                            : `ग. नोडल अधिकारीवार माहवार गोसवारा (${filteredMonthlyOfficers.length} अधिकारी)`}
+                        </h4>
+                        <input
+                          type="text"
+                          value={monthlyOfficerSearch}
+                          onChange={e => setMonthlyOfficerSearch(e.target.value)}
+                          placeholder="अधिकारी नाम / पंचायत / मोबाइल से खोजें..."
+                          className="no-print text-xs px-3 py-1.5 rounded-xl border border-slate-300 bg-white w-full sm:w-64 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                        />
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left border border-slate-300">
+                          <thead className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
+                            <tr>
+                              <th className="p-2.5 text-center w-10 border-r border-slate-300">क्र.</th>
+                              <th className="p-2.5 font-bold border-r border-slate-300 min-w-[170px]">नोडल अधिकारी / पदनाम</th>
+                              <th className="p-2.5 font-bold border-r border-slate-300">ग्राम पंचायत</th>
+                              <th className="p-2.5 font-bold border-r border-slate-300">विकासखण्ड</th>
+                              {monthlyData.months.map(m => (
+                                <th key={m} className="p-2 text-center border-r border-slate-300 font-bold whitespace-nowrap">{m}</th>
+                              ))}
+                              <th className="p-2.5 text-center font-black bg-indigo-100 text-indigo-950">कुल योग</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {filteredMonthlyOfficers.map((o, idx) => (
+                              <tr key={o.officerId || idx} className={o.total === 0 ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50'}>
+                                <td className="p-2 text-center font-semibold text-slate-500 border-r border-slate-200">{idx + 1}</td>
+                                <td className="p-2 border-r border-slate-200">
+                                  <div className="font-bold text-slate-900">{o.name}</div>
+                                  <div className="text-[10px] text-slate-500">{o.designation}</div>
+                                </td>
+                                <td className="p-2 font-semibold text-slate-800 border-r border-slate-200">{o.panchayat || '-'}</td>
+                                <td className="p-2 text-slate-600 border-r border-slate-200 whitespace-nowrap">{o.block || '-'}</td>
+                                {monthlyData.months.map(m => {
+                                  const v = o.months?.[m] || 0;
+                                  return (
+                                    <td
+                                      key={m}
+                                      className={`p-2 text-center border-r border-slate-200 ${v > 0 ? 'font-bold text-emerald-800 bg-emerald-50/40' : 'text-slate-400'}`}
+                                    >
+                                      {v}
+                                    </td>
+                                  );
+                                })}
+                                <td className={`p-2 text-center font-black ${o.total > 0 ? 'bg-indigo-50 text-indigo-950' : 'text-slate-400'}`}>
+                                  {o.total || 0}
+                                </td>
+                              </tr>
+                            ))}
+                            <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm">
+                              <td colSpan={4} className="p-2.5 text-center">महायोग ({filteredMonthlyOfficers.length} नोडल अधिकारी)</td>
+                              {monthlyData.months.map(m => (
+                                <td key={m} className="p-2.5 text-center">
+                                  {filteredMonthlyOfficers.reduce((s, o) => s + (o.months?.[m] || 0), 0)}
+                                </td>
+                              ))}
+                              <td className="p-2.5 text-center bg-indigo-700">
+                                {filteredMonthlyOfficers.reduce((s, o) => s + (o.total || 0), 0)}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             ) : (
               <div className="p-8 text-center text-slate-400 text-xs">

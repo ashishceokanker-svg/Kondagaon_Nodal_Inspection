@@ -1024,8 +1024,9 @@ export const API = {
 
   async deleteInspection(type, id) {
     const current = this.getCurrentOfficer();
-    if (current?.role === 'block_admin' || current?.canDelete === false) {
-      return { success: false, message: 'ब्लॉक एडमिन को निरीक्षण प्रविष्टि हटाने (Delete) की अनुमति नहीं है।' };
+    const isDistrictAdmin = current?.role === 'admin' || current?.id === 'admin';
+    if (!isDistrictAdmin) {
+      return { success: false, message: 'निरीक्षण प्रविष्टि हटाने (Delete) का अधिकार केवल जिला एडमिन को है।' };
     }
     // 1. Try Supabase
     if (isSupabaseConfigured() && supabase) {
@@ -1277,8 +1278,9 @@ export const API = {
     };
 
     const failedTypes = [];
-    const results = await Promise.all(
-      INSPECTION_TYPES.map(async (type) => {
+    const [officersList, ...results] = await Promise.all([
+      this.getOfficers().catch(() => []),
+      ...INSPECTION_TYPES.map(async (type) => {
         try {
           const items = await this.getInspections(type, baseFilters, { forceRefresh, throwOnError: true });
           return { type, items };
@@ -1288,7 +1290,7 @@ export const API = {
           return { type, items: fallbackItems };
         }
       })
-    );
+    ]);
 
     const monthToSortable = (label) => {
       const norm = normalizeMonthString(label);
@@ -1374,6 +1376,35 @@ export const API = {
       });
     }
 
+    // 4. Nodal Officer × Month Matrix (seed ALL officers in target block(s) so 0-inspection officers show 0)
+    const officerMap = {};
+    const mobileToOfficerId = {};
+    (officersList || []).forEach(off => {
+      if (!off || !off.id) return;
+      if (blockFilter && !matchBlock(off.block, blockFilter)) return;
+      if (panchayatFilter) {
+        const offPanchayats = Array.isArray(off.panchayats) ? off.panchayats : (off.panchayat ? [off.panchayat] : []);
+        if (off.panchayat !== panchayatFilter && !offPanchayats.includes(panchayatFilter)) return;
+      }
+      const monthCounts = {};
+      months.forEach(m => { monthCounts[m] = 0; });
+      officerMap[off.id] = {
+        officerId: off.id,
+        sno: off.sno || 0,
+        name: off.name || '',
+        designation: off.designation || '',
+        mobile: off.mobile || '',
+        block: off.block || '',
+        panchayat: off.panchayat || (Array.isArray(off.panchayats) ? off.panchayats.join(', ') : ''),
+        panchayats: Array.isArray(off.panchayats) ? off.panchayats : (off.panchayat ? [off.panchayat] : []),
+        total: 0,
+        months: monthCounts
+      };
+      if (off.mobile) {
+        mobileToOfficerId[String(off.mobile).trim()] = off.id;
+      }
+    });
+
     // Populate counts
     allInspections.forEach(rec => {
       const m = rec._monthLabel;
@@ -1392,6 +1423,14 @@ export const API = {
       const pEntry = ensurePanchayat(rec._panchayat, matchedBlock);
       pEntry.total++;
       pEntry.months[m] = (pEntry.months[m] || 0) + 1;
+
+      const recOffId = rec.officerId || rec.officer_id || '';
+      const recMob = String(rec.officerMobile || rec.officer_mobile || '').trim();
+      const targetOffId = officerMap[recOffId] ? recOffId : (mobileToOfficerId[recMob] || null);
+      if (targetOffId && officerMap[targetOffId]) {
+        officerMap[targetOffId].total++;
+        officerMap[targetOffId].months[m] = (officerMap[targetOffId].months[m] || 0) + 1;
+      }
     });
 
     const monthlyStats = months.map(m => monthlyMap[m]);
@@ -1399,6 +1438,10 @@ export const API = {
     const panchayatStats = Object.values(panchayatMap).sort((a, b) => {
       if (b.total !== a.total) return b.total - a.total;
       return String(a.panchayat).localeCompare(String(b.panchayat), 'hi');
+    });
+    const officerStats = Object.values(officerMap).sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      return String(a.name).localeCompare(String(b.name), 'hi');
     });
 
     const grandTotals = {
@@ -1418,6 +1461,7 @@ export const API = {
       monthlyStats,
       blockStats,
       panchayatStats,
+      officerStats,
       grandTotals,
       totalInspections: allInspections.length,
       failedTypes

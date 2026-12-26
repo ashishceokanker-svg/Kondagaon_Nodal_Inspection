@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { API } from '../api';
 import { DISTRICT_BLOCKS, MONTHS_LIST, getPanchayatsForBlock, getCurrentMonthString } from '../constants';
-import { exportComplianceToExcelClient } from '../utils/clientExcelExport';
+import { exportComplianceToExcelClient, exportOfficerMonthlyComplianceExcel } from '../utils/clientExcelExport';
 
 const facilityLabels = [
   { key: 'anganwadi', name: 'आंगनबाड़ी' },
@@ -25,14 +25,40 @@ export default function AdminComplianceReport({ officer, onBack }) {
   const [selectedBlock, setSelectedBlock] = useState(lockedBlock || 'फरसगांव');
   const [selectedPanchayat, setSelectedPanchayat] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => officer?.selectedMonth || getCurrentMonthString());
-  const [activeListTab, setActiveListTab] = useState('all'); // 'all' | 'completed' | 'pending'
+  const [activeListTab, setActiveListTab] = useState('all'); // 'all' | 'completed' | 'pending' | 'monthly'
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [reportData, setReportData] = useState(null);
+  const [monthlyOfficerData, setMonthlyOfficerData] = useState(null);
+  const [monthlyOfficerLoading, setMonthlyOfficerLoading] = useState(false);
 
   useEffect(() => {
     fetchReport(false);
+    if (activeListTab === 'monthly') {
+      fetchMonthlyOfficerReport(false);
+    }
   }, [selectedBlock, selectedMonth]);
+
+  useEffect(() => {
+    if (activeListTab === 'monthly') {
+      fetchMonthlyOfficerReport(false);
+    }
+  }, [activeListTab]);
+
+  const fetchMonthlyOfficerReport = async (forceRefresh = false) => {
+    setMonthlyOfficerLoading(true);
+    try {
+      const effectiveBlock = lockedBlock || selectedBlock;
+      const data = await API.getMonthlyGoswaraSummary({
+        block: effectiveBlock
+      }, { forceRefresh });
+      setMonthlyOfficerData(data);
+    } catch (err) {
+      console.error('Failed to load officer monthwise report:', err);
+    } finally {
+      setMonthlyOfficerLoading(false);
+    }
+  };
 
   const fetchReport = async (forceRefresh = false) => {
     setLoading(true);
@@ -53,10 +79,16 @@ export default function AdminComplianceReport({ officer, onBack }) {
   const handleExportExcel = async () => {
     const effectiveBlock = lockedBlock || selectedBlock;
     try {
-      await exportComplianceToExcelClient({
-        block: effectiveBlock,
-        month: selectedMonth
-      });
+      if (activeListTab === 'monthly') {
+        await exportOfficerMonthlyComplianceExcel(monthlyOfficerData, {
+          block: effectiveBlock
+        });
+      } else {
+        await exportComplianceToExcelClient({
+          block: effectiveBlock,
+          month: selectedMonth
+        });
+      }
     } catch (err) {
       console.warn('Client compliance excel export fallback to server:', err);
       const url = API.getComplianceExcelUrl({
@@ -79,6 +111,26 @@ export default function AdminComplianceReport({ officer, onBack }) {
     totalInspections: 0,
     typeStats: {}
   };
+
+  // Filtered monthly officers list for Officer × All Months view
+  const displayedMonthlyOfficers = useMemo(() => {
+    let list = monthlyOfficerData?.officerStats || [];
+    if (selectedPanchayat) {
+      list = list.filter(off =>
+        off.panchayat === selectedPanchayat ||
+        (off.panchayats && off.panchayats.includes(selectedPanchayat))
+      );
+    }
+    if (!searchQuery.trim()) return list;
+    const q = searchQuery.toLowerCase().trim();
+    return list.filter(off =>
+      (off.name && off.name.toLowerCase().includes(q)) ||
+      (off.designation && off.designation.toLowerCase().includes(q)) ||
+      (off.panchayat && off.panchayat.toLowerCase().includes(q)) ||
+      (off.mobile && off.mobile.includes(q)) ||
+      (off.block && off.block.toLowerCase().includes(q))
+    );
+  }, [monthlyOfficerData, selectedPanchayat, searchQuery]);
 
   // Filtered officers list based on activeListTab and searchQuery
   const displayedOfficers = useMemo(() => {
@@ -133,11 +185,14 @@ export default function AdminComplianceReport({ officer, onBack }) {
           </div>
 
           <button
-            onClick={() => fetchReport(true)}
+            onClick={() => {
+              fetchReport(true);
+              if (activeListTab === 'monthly') fetchMonthlyOfficerReport(true);
+            }}
             className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition shrink-0"
             title="डेटा रिफ्रेश करें"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${(loading || monthlyOfficerLoading) ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">रिफ्रेश</span>
           </button>
         </div>
@@ -394,17 +449,29 @@ export default function AdminComplianceReport({ officer, onBack }) {
                 {summary.pendingCount}
               </span>
             </button>
+
+            <button
+              onClick={() => setActiveListTab('monthly')}
+              className={`px-3 py-1.5 rounded-lg transition flex items-center gap-1.5 ${
+                activeListTab === 'monthly'
+                  ? 'bg-indigo-700 text-white shadow-sm'
+                  : 'text-indigo-800 hover:bg-indigo-950'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>माहवार नोडल अधिकारीवार</span>
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs text-slate-500 font-medium mr-1 hidden sm:inline">
-              प्रदर्शित: <b className="text-slate-800">{displayedOfficers.length}</b>
+              प्रदर्शित: <b className="text-slate-800">{activeListTab === 'monthly' ? displayedMonthlyOfficers.length : displayedOfficers.length}</b>
             </span>
 
             <button
               onClick={handleExportExcel}
-              disabled={loading}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
+              disabled={loading || monthlyOfficerLoading}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition whitespace-nowrap"
               title="अनुपालन रिपोर्ट एक्सेल डाउनलोड करें"
             >
               <Download className="w-4 h-4" />
@@ -413,7 +480,7 @@ export default function AdminComplianceReport({ officer, onBack }) {
 
             <button
               onClick={handlePrint}
-              className="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition"
+              className="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition whitespace-nowrap"
               title="प्रिंट या पीडीएफ बनाएं"
             >
               <Printer className="w-4 h-4" />
@@ -422,9 +489,76 @@ export default function AdminComplianceReport({ officer, onBack }) {
           </div>
         </div>
 
-        {/* 6. Officers Compliance Table */}
+        {/* 6. Officers Compliance Table (Single-month OR Month-wise Matrix) */}
         <div className="overflow-x-auto">
-          {loading ? (
+          {activeListTab === 'monthly' ? (
+            monthlyOfficerLoading ? (
+              <div className="py-16 text-center text-slate-500">
+                <RefreshCw className="w-8 h-8 mx-auto mb-2 animate-spin text-indigo-600" />
+                <p className="text-sm font-semibold">नोडल अधिकारीवार माहवार डेटा लोड हो रहा है...</p>
+              </div>
+            ) : displayedMonthlyOfficers.length === 0 ? (
+              <div className="py-16 text-center text-slate-500">
+                <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-2" />
+                <p className="text-sm font-bold text-slate-700">कोई नोडल अधिकारी नहीं मिला</p>
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs border border-slate-200 border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b-2 border-slate-300 text-slate-900 font-bold">
+                    <th className="py-2.5 px-2.5 w-10 text-center border-r border-slate-200">क्र.</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200 min-w-[170px]">अधिकारी का नाम एवं पदनाम</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200">ग्राम पंचायत</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200">विकासखण्ड</th>
+                    <th className="py-2.5 px-3 border-r border-slate-200">मोबाइल नं.</th>
+                    {(monthlyOfficerData?.months || []).map(m => (
+                      <th key={m} className="py-2.5 px-2 text-center border-r border-slate-200 whitespace-nowrap">{m}</th>
+                    ))}
+                    <th className="py-2.5 px-3 text-center bg-indigo-100 text-indigo-950 font-black">कुल योग</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {displayedMonthlyOfficers.map((off, idx) => (
+                    <tr key={off.officerId || idx} className={off.total === 0 ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50'}>
+                      <td className="py-2.5 px-2.5 text-center text-slate-500 font-semibold border-r border-slate-200">{idx + 1}</td>
+                      <td className="py-2.5 px-3 border-r border-slate-200">
+                        <div className="font-bold text-slate-900">{off.name}</div>
+                        <div className="text-[10px] text-slate-500">{off.designation}</div>
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-800 border-r border-slate-200">{off.panchayat || '-'}</td>
+                      <td className="py-2.5 px-3 text-slate-600 border-r border-slate-200 whitespace-nowrap">{off.block || '-'}</td>
+                      <td className="py-2.5 px-3 font-mono text-slate-700 border-r border-slate-200 whitespace-nowrap">{off.mobile || '-'}</td>
+                      {(monthlyOfficerData?.months || []).map(m => {
+                        const v = off.months?.[m] || 0;
+                        return (
+                          <td
+                            key={m}
+                            className={`py-2.5 px-2 text-center border-r border-slate-200 ${v > 0 ? 'font-bold text-emerald-800 bg-emerald-50/50' : 'text-slate-400'}`}
+                          >
+                            {v}
+                          </td>
+                        );
+                      })}
+                      <td className={`py-2.5 px-3 text-center font-black ${off.total > 0 ? 'bg-indigo-50 text-indigo-950' : 'text-slate-400'}`}>
+                        {off.total || 0}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm">
+                    <td colSpan={5} className="py-2.5 px-3 text-center">महायोग ({displayedMonthlyOfficers.length} नोडल अधिकारी)</td>
+                    {(monthlyOfficerData?.months || []).map(m => (
+                      <td key={m} className="py-2.5 px-2 text-center">
+                        {displayedMonthlyOfficers.reduce((s, o) => s + (o.months?.[m] || 0), 0)}
+                      </td>
+                    ))}
+                    <td className="py-2.5 px-3 text-center bg-indigo-700">
+                      {displayedMonthlyOfficers.reduce((s, o) => s + (o.total || 0), 0)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            )
+          ) : loading ? (
             <div className="py-16 text-center text-slate-500">
               <RefreshCw className="w-8 h-8 mx-auto mb-2 animate-spin text-blue-600" />
               <p className="text-sm font-semibold">विकासखण्ड एवं माहवार अनुपालन डाटा लोड हो रहा है...</p>

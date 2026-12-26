@@ -483,6 +483,58 @@ export async function exportMonthlyGoswaraToExcelClient(monthlyData, filters = {
   pRows.push(['', '', 'महायोग', ...months.map(m => gt.months?.[m] || 0), gt.total || 0]);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pRows), 'पंचायतवार माहवार');
 
+  // 4. Nodal Officer × Month Sheet
+  if ((data.officerStats || []).length > 0) {
+    const oRows = [
+      ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+      ['नोडल अधिकारीवार माहवार निरीक्षण गोसवारा'],
+      [`${blockLabel} • दिनांक: ${dateStr}`],
+      [''],
+      ['क्र.', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', ...months, 'कुल योग']
+    ];
+    data.officerStats.forEach((o, idx) => {
+      oRows.push([
+        idx + 1, o.name || '', o.designation || '', o.mobile || '', o.block || '', o.panchayat || '',
+        ...months.map(m => o.months?.[m] || 0), o.total || 0
+      ]);
+    });
+    const oMonthTotals = months.map(m => data.officerStats.reduce((s, o) => s + (o.months?.[m] || 0), 0));
+    const oGrandTotal = data.officerStats.reduce((s, o) => s + (o.total || 0), 0);
+    oRows.push(['', 'महायोग', '', '', '', '', ...oMonthTotals, oGrandTotal]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(oRows), 'नोडलवार माहवार');
+  }
+
   const safeBlk = isAllBlocks ? 'All_Blocks' : filters.block;
   XLSX.writeFile(wb, `Monthwise_Goswara_${safeBlk}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export async function exportOfficerMonthlyComplianceExcel(monthlyData, filters = {}) {
+  const data = monthlyData || await API.getMonthlyGoswaraSummary(filters);
+  const wb = XLSX.utils.book_new();
+  const months = data.months || [];
+  const officers = data.officerStats || [];
+  const isAllBlocks = !filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड';
+  const blockLabel = isAllBlocks ? 'समस्त विकासखण्ड' : `विकासखण्ड: ${filters.block}`;
+  const dateStr = new Date().toLocaleDateString('hi-IN');
+
+  const rows = [
+    ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+    ['नोडल अधिकारीवार माहवार निरीक्षण अनुपालन प्रतिवेदन'],
+    [`${blockLabel} • दिनांक: ${dateStr}`],
+    [''],
+    ['क्र.', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'आवंटित ग्राम पंचायत', ...months, 'कुल योग']
+  ];
+  officers.forEach((o, idx) => {
+    rows.push([
+      idx + 1, o.name || '', o.designation || '', o.mobile || '', o.block || '', o.panchayat || '',
+      ...months.map(m => o.months?.[m] || 0), o.total || 0
+    ]);
+  });
+  const mTotals = months.map(m => officers.reduce((s, o) => s + (o.months?.[m] || 0), 0));
+  const gTotal = officers.reduce((s, o) => s + (o.total || 0), 0);
+  rows.push(['', 'महायोग', '', '', '', '', ...mTotals, gTotal]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'नोडलवार माहवार समीक्षा');
+
+  const safeBlk = isAllBlocks ? 'All_Blocks' : filters.block;
+  XLSX.writeFile(wb, `Nodal_Monthwise_Compliance_${safeBlk}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
