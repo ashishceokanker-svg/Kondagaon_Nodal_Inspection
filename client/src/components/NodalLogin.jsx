@@ -5,7 +5,7 @@ import {
   HelpCircle, X, BookOpen, FileText, Eye, PhoneCall, Layers, Download, Smartphone
 } from 'lucide-react';
 import { API } from '../api';
-import { DISTRICT_BLOCKS, MONTH_OPTIONS, matchBlock, getCurrentMonthString, BLOCK_ADMIN_ACCOUNTS } from '../constants';
+import { DISTRICT_BLOCKS, MONTH_OPTIONS, matchBlock, getCurrentMonthString, BLOCK_ADMIN_ACCOUNTS, APP_VERSION, APP_BUILD_DATE, APK_DOWNLOAD_URL } from '../constants';
 
 export default function NodalLogin({ onLoginSuccess }) {
   const [loginMode, setLoginMode] = useState('officer'); // 'officer' | 'admin'
@@ -152,22 +152,27 @@ export default function NodalLogin({ onLoginSuccess }) {
     }
   };
 
-  // Handle App & Data Update (Sync with cloud and refresh)
+  // Handle App & Data Update (Sync with cloud and refresh all caches)
   const handleAppUpdate = async () => {
     setIsUpdatingApp(true);
-    setUpdateMsg('नवीनतम डेटा एवं सेटिंग्स ऑनलाइन सिंक हो रही हैं...');
+    setUpdateMsg('नवीनतम डेटा, फॉर्म सेटिंग्स एवं ऑनलाइन ड्राफ्ट सिंक हो रहे हैं...');
     try {
       // 1. Sync any pending offline drafts
+      let syncedCount = 0;
       try {
-        await API.syncOfflineDrafts();
+        const syncRes = await API.syncOfflineDrafts();
+        syncedCount = syncRes?.synced || 0;
       } catch (se) {
         console.warn('Sync drafts notice:', se);
       }
 
-      // 2. Clear stale local cache
-      localStorage.removeItem('cached_officers');
-      localStorage.removeItem('cached_goswara');
-      sessionStorage.clear();
+      // 2. Unregister any stale service workers and clear Cache API
+      if ('serviceWorker' in navigator) {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(r => r.unregister()));
+        } catch (swe) {}
+      }
       if ('caches' in window) {
         try {
           const keys = await caches.keys();
@@ -175,14 +180,29 @@ export default function NodalLogin({ onLoginSuccess }) {
         } catch (ce) {}
       }
 
-      // 3. Refresh all master data, officers and visibility settings from Supabase
+      // 3. Clear session and refresh master data, officers, visibility settings & invalidate inspection caches
+      sessionStorage.clear();
       await API.refreshAllData();
-      await loadOfficers();
-      setUpdateMsg('✅ ऐप एवं डेटा सफलतापूर्वक अपडेट व सिंक हो गया!');
-      setTimeout(() => {
-        setUpdateMsg('');
-        window.location.href = window.location.origin + window.location.pathname + '?v=' + Date.now();
-      }, 700);
+      const freshOfficers = await API.getOfficers();
+      if (Array.isArray(freshOfficers) && freshOfficers.length > 0) {
+        const cleanList = freshOfficers.filter(o => !o.panchayat?.includes('रिजर्व'));
+        setOfficers(cleanList);
+      } else {
+        await loadOfficers();
+      }
+
+      setUpdateMsg(`✅ अपडेट एवं सिंक पूर्ण! (v${APP_VERSION} • ${syncedCount} ड्राफ्ट सिंक, ${(freshOfficers || []).length} अधिकारी लोड)`);
+
+      // On web browser reload with cache-buster; inside Android WebView keep synced state without breaking local file origin
+      const isWebHttp = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+      const isCapacitorLocal = Boolean(window.Capacitor?.isNativePlatform?.());
+      if (isWebHttp && !isCapacitorLocal) {
+        setTimeout(() => {
+          window.location.href = window.location.origin + window.location.pathname + '?v=' + Date.now();
+        }, 900);
+      } else {
+        setTimeout(() => setUpdateMsg(''), 4000);
+      }
     } catch (e) {
       setUpdateMsg('⚠️ अपडेट में समस्या आई, कृपया इंटरनेट कनेक्शन जांचें।');
     } finally {
@@ -503,18 +523,18 @@ export default function NodalLogin({ onLoginSuccess }) {
 
             {/* Download Latest APK Button */}
             <a
-              href="https://kondagaon-nodal.vercel.app/Kondagaon_Nodal_Inspection.apk"
-              download="Kondagaon_Nodal_Inspection.apk"
+              href={APK_DOWNLOAD_URL}
+              download={`Kondagaon_Nodal_Inspection_v${APP_VERSION}.apk`}
               target="_blank"
               rel="noopener noreferrer"
               className="w-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold py-2.5 px-3 rounded-xl flex items-center justify-center gap-2 text-xs transition active:scale-[0.99] shadow-sm text-center"
-              title="नवीनतम एंड्रॉइड ऐप (.apk) डाउनलोड करें"
+              title={`नवीनतम एंड्रॉइड ऐप (.apk v${APP_VERSION} • ${APP_BUILD_DATE}) डाउनलोड करें`}
             >
               <Smartphone className="w-4 h-4 text-amber-700" />
-              <span>📱 नवीनतम एंड्रॉइड ऐप डाउनलोड करें (.apk)</span>
+              <span>📱 नवीनतम एंड्रॉइड ऐप डाउनलोड करें (.apk v{APP_VERSION})</span>
             </a>
             {updateMsg && (
-              <p className="text-[11px] text-center font-bold text-emerald-700 mt-1.5 animate-pulse">
+              <p className="text-[11px] text-center font-bold text-emerald-700 mt-1.5">
                 {updateMsg}
               </p>
             )}
@@ -523,8 +543,9 @@ export default function NodalLogin({ onLoginSuccess }) {
         </div>
 
         {/* Footer info */}
-        <div className="bg-slate-50 p-3 text-center border-t border-slate-100 text-[10px] text-slate-500">
-          जिला प्रशासन कोण्डागांव (छ०ग०) • विकासखण्ड: बड़ेराजपुर, केशकाल, फरसगांव, कोंडागांव, माकडी
+        <div className="bg-slate-50 p-3 text-center border-t border-slate-100 text-[10px] text-slate-500 space-y-0.5">
+          <div>जिला प्रशासन कोण्डागांव (छ०ग०) • विकासखण्ड: बड़ेराजपुर, केशकाल, फरसगांव, कोंडागांव, माकडी</div>
+          <div className="font-semibold text-slate-600">संस्करण (Version): v{APP_VERSION} • अपडेट: {APP_BUILD_DATE}</div>
         </div>
 
       </div>

@@ -648,9 +648,18 @@ export const API = {
       }
     } catch (e) {}
 
-    // 4. Invalidate memory & local caches
+    // 4. Invalidate memory & all stale local caches (officers/masters kept freshly updated above)
     invalidateLightCache();
-    localStorage.removeItem('cached_goswara');
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === 'cached_goswara' || k.startsWith('cached_inspections_') || k.startsWith('cached_compliance_'))) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach(k => localStorage.removeItem(k));
+    } catch (e) {}
 
     // 5. Clear browser cache storage if available
     if ('caches' in window) {

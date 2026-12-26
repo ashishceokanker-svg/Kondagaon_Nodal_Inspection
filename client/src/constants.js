@@ -1,3 +1,7 @@
+export const APP_VERSION = '2.0';
+export const APP_BUILD_DATE = '26 दिसम्बर 2026';
+export const APK_DOWNLOAD_URL = 'https://kondagaon-nodal.vercel.app/Kondagaon_Nodal_Inspection.apk?v=2.0&d=20261226';
+
 export const DISTRICT_BLOCKS = [
   'फरसगांव',
   'बड़ेराजपुर',
