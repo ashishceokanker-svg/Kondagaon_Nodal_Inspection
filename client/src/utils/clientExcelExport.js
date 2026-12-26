@@ -421,3 +421,68 @@ export async function exportComplianceToExcelClient(filters = {}) {
   const fileName = `Monthly_Compliance_Report_${(sum.selectedBlock || 'All')}_${(sum.selectedMonth || '2026').replace(/\s+/g, '_')}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
+
+export async function exportMonthlyGoswaraToExcelClient(monthlyData, filters = {}) {
+  const data = monthlyData || await API.getMonthlyGoswaraSummary(filters);
+  const wb = XLSX.utils.book_new();
+  const months = data.months || [];
+  const isAllBlocks = !filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड';
+  const blockLabel = isAllBlocks ? 'समस्त विकासखण्ड' : `विकासखण्ड: ${filters.block}`;
+  const dateStr = new Date().toLocaleDateString('hi-IN');
+
+  // 1. Month × Category Summary Sheet
+  const mRows = [
+    ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+    ['माहवार समेकित निरीक्षण गोसवारा प्रतिवेदन'],
+    [`${blockLabel} • दिनांक: ${dateStr}`],
+    [''],
+    ['क्र.', 'माह', 'कुल निरीक्षण', 'आंगनबाड़ी', 'शाला', 'छात्रावास', 'राशन दुकान (PDS)', 'ग्राम चौपाल', 'स्वास्थ्य केन्द्र', 'पीएम आवास', 'निर्माण कार्य']
+  ];
+  (data.monthlyStats || []).forEach((row, idx) => {
+    mRows.push([
+      idx + 1, row.month, row.total || 0,
+      row.anganwadi || 0, row.school || 0, row.hostel || 0, row.pds || 0,
+      row.chaupal || 0, row.health || 0, row.awas || 0, row.nirman || 0
+    ]);
+  });
+  const gt = data.grandTotals || {};
+  mRows.push([
+    '', 'महायोग', gt.total || 0,
+    gt.anganwadi || 0, gt.school || 0, gt.hostel || 0, gt.pds || 0,
+    gt.chaupal || 0, gt.health || 0, gt.awas || 0, gt.nirman || 0
+  ]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(mRows), 'माहवार सारांश');
+
+  // 2. Block × Month Sheet
+  if (isAllBlocks && (data.blockStats || []).length > 0) {
+    const bRows = [
+      ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+      ['विकासखण्डवार माहवार निरीक्षण गोसवारा'],
+      [`${blockLabel} • दिनांक: ${dateStr}`],
+      [''],
+      ['क्र.', 'विकासखण्ड', ...months, 'कुल योग']
+    ];
+    data.blockStats.forEach((b, idx) => {
+      bRows.push([idx + 1, b.block, ...months.map(m => b.months?.[m] || 0), b.total || 0]);
+    });
+    bRows.push(['', 'महायोग', ...months.map(m => gt.months?.[m] || 0), gt.total || 0]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(bRows), 'विकासखण्डवार माहवार');
+  }
+
+  // 3. Panchayat × Month Sheet
+  const pRows = [
+    ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+    ['ग्राम पंचायतवार माहवार निरीक्षण गोसवारा'],
+    [`${blockLabel} • दिनांक: ${dateStr}`],
+    [''],
+    ['क्र.', 'विकासखण्ड', 'ग्राम पंचायत', ...months, 'कुल योग']
+  ];
+  (data.panchayatStats || []).forEach((p, idx) => {
+    pRows.push([idx + 1, p.block || '', p.panchayat || '', ...months.map(m => p.months?.[m] || 0), p.total || 0]);
+  });
+  pRows.push(['', '', 'महायोग', ...months.map(m => gt.months?.[m] || 0), gt.total || 0]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pRows), 'पंचायतवार माहवार');
+
+  const safeBlk = isAllBlocks ? 'All_Blocks' : filters.block;
+  XLSX.writeFile(wb, `Monthwise_Goswara_${safeBlk}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}

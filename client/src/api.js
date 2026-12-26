@@ -2,7 +2,7 @@
 
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { DEFAULT_NODAL_OFFICERS } from './data/defaultOfficers';
-import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString, normalizeMonthString, monthsMatch, BLOCK_ADMIN_ACCOUNTS } from './constants';
+import { matchBlock, getPanchayatsForBlock, getBlockForPanchayat, getCurrentMonthString, dateToMonthString, normalizeMonthString, monthsMatch, BLOCK_ADMIN_ACCOUNTS, MONTH_NAMES } from './constants';
 
 const API_BASE = '/api';
 
@@ -1256,6 +1256,172 @@ export const API = {
         return { totalInspections: 0, typeStats: {}, panchayatStats: [], recentInspections: [], failedTypes: INSPECTION_TYPES };
       }
     }
+  },
+
+  // Month-wise Goswara (all months up to now across all 8 categories, filling missing months/cells with 0)
+  async getMonthlyGoswaraSummary(filters = {}, options = {}) {
+    const forceRefresh = Boolean(options.forceRefresh);
+    const blockFilter = (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड')
+      ? filters.block
+      : '';
+    const panchayatFilter = (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें')
+      ? filters.panchayat
+      : '';
+
+    // Always query without month filter so we get ALL months' records in one fast parallel sweep
+    const baseFilters = {
+      officerId: filters.officerId || '',
+      block: blockFilter,
+      panchayat: panchayatFilter,
+      panchayats: filters.panchayats || null
+    };
+
+    const failedTypes = [];
+    const results = await Promise.all(
+      INSPECTION_TYPES.map(async (type) => {
+        try {
+          const items = await this.getInspections(type, baseFilters, { forceRefresh, throwOnError: true });
+          return { type, items };
+        } catch {
+          failedTypes.push(type);
+          const fallbackItems = await this.getInspections(type, baseFilters, { forceRefresh: false, throwOnError: false });
+          return { type, items: fallbackItems };
+        }
+      })
+    );
+
+    const monthToSortable = (label) => {
+      const norm = normalizeMonthString(label);
+      const parts = norm.split(' ');
+      const year = parseInt(parts[1], 10) || new Date().getFullYear();
+      const idx = MONTH_NAMES.indexOf(parts[0]);
+      return { year, monthIdx: idx >= 0 ? idx : 0, key: year * 12 + (idx >= 0 ? idx : 0), label: norm };
+    };
+
+    const allInspections = [];
+    const foundMonthKeys = new Set();
+
+    results.forEach(({ type, items }) => {
+      (items || []).forEach(item => {
+        const pName = item.panchayat || 'अन्य';
+        const blk = item.block || getBlockForPanchayat(pName) || '';
+        if (blockFilter && !matchBlock(blk, blockFilter)) return;
+        if (panchayatFilter && pName !== panchayatFilter) return;
+
+        const mLabel = normalizeMonthString(item.month, item.date || item.inspectionDate);
+        const mObj = monthToSortable(mLabel);
+        foundMonthKeys.add(mObj.key);
+        allInspections.push({
+          ...item,
+          _type: type,
+          _block: blk,
+          _panchayat: pName,
+          _monthLabel: mObj.label,
+          _monthKey: mObj.key
+        });
+      });
+    });
+
+    // Build continuous chronological month list from earliest inspection month to current month (inclusive)
+    const now = new Date();
+    const currentKey = now.getFullYear() * 12 + now.getMonth();
+    const minKey = foundMonthKeys.size > 0 ? Math.min(...foundMonthKeys, currentKey) : currentKey;
+    const maxKey = foundMonthKeys.size > 0 ? Math.max(...foundMonthKeys, currentKey) : currentKey;
+
+    const months = [];
+    for (let k = minKey; k <= maxKey; k++) {
+      const y = Math.floor(k / 12);
+      const mIdx = k % 12;
+      months.push(`${MONTH_NAMES[mIdx]} ${y}`);
+    }
+
+    // 1. Month × Category Summary
+    const monthlyMap = {};
+    months.forEach(m => {
+      monthlyMap[m] = { month: m, total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
+    });
+
+    // 2. Block × Month Matrix
+    const BLOCKS = ['फरसगांव', 'बड़ेराजपुर', 'केशकाल', 'कोण्डागांव', 'माकड़ी'];
+    const blockMap = {};
+    const targetBlocks = blockFilter
+      ? BLOCKS.filter(b => matchBlock(b, blockFilter))
+      : BLOCKS;
+    targetBlocks.forEach(bName => {
+      const monthCounts = {};
+      months.forEach(m => { monthCounts[m] = 0; });
+      blockMap[bName] = { block: bName, total: 0, months: monthCounts };
+    });
+
+    // 3. Panchayat × Month Matrix (seed ALL panchayats in target block(s) so 0-inspection panchayats show 0)
+    const panchayatMap = {};
+    const ensurePanchayat = (pName, blk) => {
+      if (!panchayatMap[pName]) {
+        const monthCounts = {};
+        months.forEach(m => { monthCounts[m] = 0; });
+        panchayatMap[pName] = { panchayat: pName, block: blk || getBlockForPanchayat(pName) || '', total: 0, months: monthCounts };
+      }
+      return panchayatMap[pName];
+    };
+
+    if (panchayatFilter) {
+      ensurePanchayat(panchayatFilter, blockFilter || getBlockForPanchayat(panchayatFilter));
+    } else if (blockFilter) {
+      getPanchayatsForBlock(blockFilter).forEach(pName => ensurePanchayat(pName, blockFilter));
+    } else {
+      BLOCKS.forEach(bName => {
+        getPanchayatsForBlock(bName).forEach(pName => ensurePanchayat(pName, bName));
+      });
+    }
+
+    // Populate counts
+    allInspections.forEach(rec => {
+      const m = rec._monthLabel;
+      const t = rec._type;
+      if (monthlyMap[m]) {
+        monthlyMap[m].total++;
+        monthlyMap[m][t] = (monthlyMap[m][t] || 0) + 1;
+      }
+
+      const matchedBlock = BLOCKS.find(b => matchBlock(rec._block, b)) || rec._block || 'अन्य';
+      if (blockMap[matchedBlock]) {
+        blockMap[matchedBlock].total++;
+        blockMap[matchedBlock].months[m] = (blockMap[matchedBlock].months[m] || 0) + 1;
+      }
+
+      const pEntry = ensurePanchayat(rec._panchayat, matchedBlock);
+      pEntry.total++;
+      pEntry.months[m] = (pEntry.months[m] || 0) + 1;
+    });
+
+    const monthlyStats = months.map(m => monthlyMap[m]);
+    const blockStats = Object.values(blockMap);
+    const panchayatStats = Object.values(panchayatMap).sort((a, b) => {
+      if (b.total !== a.total) return b.total - a.total;
+      return String(a.panchayat).localeCompare(String(b.panchayat), 'hi');
+    });
+
+    const grandTotals = {
+      total: allInspections.length,
+      anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0,
+      months: {}
+    };
+    months.forEach(m => {
+      grandTotals.months[m] = monthlyMap[m].total;
+      INSPECTION_TYPES.forEach(t => {
+        grandTotals[t] += (monthlyMap[m][t] || 0);
+      });
+    });
+
+    return {
+      months,
+      monthlyStats,
+      blockStats,
+      panchayatStats,
+      grandTotals,
+      totalInspections: allInspections.length,
+      failedTypes
+    };
   },
 
   getExcelExportUrl(filters = {}) {

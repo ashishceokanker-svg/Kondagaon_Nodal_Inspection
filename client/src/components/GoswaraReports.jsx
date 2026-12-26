@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FileSpreadsheet, Printer, Download, Filter, Eye, Trash2, Calendar, MapPin, Building, Baby, GraduationCap, Wheat, Landmark, Activity, Home, ArrowLeft, MessageSquare, RefreshCw, HardHat } from 'lucide-react';
 import { API } from '../api';
 import { DISTRICT_BLOCKS, getPanchayatsForBlock, getTodayDateString, getOfficerPanchayats, matchBlock, getBlockForPanchayat, MONTHS_LIST, getCurrentMonthString } from '../constants';
-import { exportGoswaraToExcelClient } from '../utils/clientExcelExport';
+import { exportGoswaraToExcelClient, exportMonthlyGoswaraToExcelClient } from '../utils/clientExcelExport';
 
 
 export default function GoswaraReports({ officer, onBack, onSelectInspection }) {
@@ -21,6 +21,8 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const [facilityLoading, setFacilityLoading] = useState(false);
   const [allRemarksRecords, setAllRemarksRecords] = useState([]);
   const [allRemarksLoading, setAllRemarksLoading] = useState(false);
+  const [monthlyData, setMonthlyData] = useState(null);
+  const [monthlyLoading, setMonthlyLoading] = useState(false);
 
   // Filters: Locked to block for Block Admin, locked to officer panchayats for Nodal Officer
   const defaultMonth = officer?.selectedMonth || getCurrentMonthString();
@@ -70,6 +72,8 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       loadFacilityRecords(selectedFacilityType);
     } else if (activeSubTab === 'remarks') {
       loadAllRemarks();
+    } else if (activeSubTab === 'monthly' && isAdmin) {
+      loadMonthlyGoswara(false);
     }
   }, [activeSubTab, selectedFacilityType, filters]);
 
@@ -78,6 +82,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       loadGoswaraData(true);
       if (activeSubTab === 'facility') loadFacilityRecords(selectedFacilityType, true);
       else if (activeSubTab === 'remarks') loadAllRemarks(true);
+      else if (activeSubTab === 'monthly' && isAdmin) loadMonthlyGoswara(true);
     };
     window.addEventListener('inspections_updated', handleUpdated);
     return () => window.removeEventListener('inspections_updated', handleUpdated);
@@ -155,6 +160,23 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     }
   };
 
+  const loadMonthlyGoswara = async (forceRefresh = false) => {
+    setMonthlyLoading(true);
+    try {
+      const effectiveFilters = {
+        block: isBlockAdmin ? lockedBlock : filters.block,
+        panchayat: filters.panchayat,
+        officerId: ''
+      };
+      const data = await API.getMonthlyGoswaraSummary(effectiveFilters, { forceRefresh });
+      setMonthlyData(data);
+    } catch (err) {
+      console.error('Error loading monthly goswara:', err);
+    } finally {
+      setMonthlyLoading(false);
+    }
+  };
+
   const getRecordTip = (rec) => {
     if (!rec) return '';
     let tip = rec.remarks || rec.inspectionSummary || rec.academicRemarks || rec.complaints || (Array.isArray(rec.academicNotes) ? rec.academicNotes.filter(Boolean).join('; ') : '') || '';
@@ -180,7 +202,11 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     };
     setExcelLoading(true);
     try {
-      await exportGoswaraToExcelClient(exportFilters);
+      if (activeSubTab === 'monthly' && isAdmin) {
+        await exportMonthlyGoswaraToExcelClient(monthlyData, exportFilters);
+      } else {
+        await exportGoswaraToExcelClient(exportFilters);
+      }
     } catch (err) {
       console.warn('Client excel export fallback to server:', err);
       alert('एक्सेल डाउनलोड करने में समस्या आई। कृपया पुनः प्रयास करें।');
@@ -403,11 +429,16 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
           </div>
 
           <button
-            onClick={() => loadGoswaraData(true)}
+            onClick={() => {
+              loadGoswaraData(true);
+              if (activeSubTab === 'monthly' && isAdmin) loadMonthlyGoswara(true);
+              else if (activeSubTab === 'facility') loadFacilityRecords(selectedFacilityType, true);
+              else if (activeSubTab === 'remarks') loadAllRemarks(true);
+            }}
             className="bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold py-2 px-3 rounded-xl shadow-sm flex items-center gap-1.5 transition shrink-0"
             title="ताज़ा ऑनलाइन डेटा लोड करें"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${(loading || monthlyLoading) ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">रिफ्रेश</span>
           </button>
         </div>
@@ -465,11 +496,14 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">माह का चयन करें (Month Filter)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  माह का चयन करें (Month Filter){activeSubTab === 'monthly' ? ' — सभी माह सक्रिय' : ''}
+                </label>
                 <select
                   value={filters.month || ''}
+                  disabled={activeSubTab === 'monthly'}
                   onChange={e => setFilters({ ...filters, month: e.target.value })}
-                  className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  className={`w-full p-2.5 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none ${activeSubTab === 'monthly' ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white'}`}
                 >
                   <option value="">-- समस्त माह (All Months) --</option>
                   {MONTHS_LIST.map(m => (
@@ -529,11 +563,14 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">माह का चयन करें (Month Filter)</label>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  माह का चयन करें (Month Filter){activeSubTab === 'monthly' ? ' — सभी माह सक्रिय' : ''}
+                </label>
                 <select
                   value={filters.month || ''}
+                  disabled={activeSubTab === 'monthly'}
                   onChange={e => setFilters({ ...filters, month: e.target.value })}
-                  className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  className={`w-full p-2.5 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none ${activeSubTab === 'monthly' ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white'}`}
                 >
                   <option value="">-- समस्त माह (All Months) --</option>
                   {MONTHS_LIST.map(m => (
@@ -616,10 +653,10 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       {/* Printable Report View (Visible during print or on screen) */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 printable-report-card">
         
-        {/* Web View: Only show 'ग्राम पंचायतवार समेकित गोसवारा' pill */}
+        {/* Web View: Dynamic header pill */}
         <div className="no-print flex justify-center mb-4">
           <span className="inline-block bg-blue-900 text-white text-xs sm:text-sm font-extrabold px-5 py-1.5 rounded-full uppercase tracking-wider shadow-sm">
-            ग्राम पंचायतवार समेकित गोसवारा
+            {activeSubTab === 'monthly' ? 'माहवार समेकित गोसवारा (सभी माह)' : 'ग्राम पंचायतवार समेकित गोसवारा'}
           </span>
         </div>
 
@@ -644,13 +681,17 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
               : 'समस्त विकासखण्ड'}
             {filters.panchayat ? ` • ग्राम पंचायत: ${filters.panchayat}` : ''}
             {' • '}
-            <span>{dateRangeDisplay}</span>
+            <span>{activeSubTab === 'monthly' ? `समस्त माह (दिनांक: ${new Date().toLocaleDateString('hi-IN')})` : dateRangeDisplay}</span>
           </p>
           <div className="pt-1">
             <span className="inline-block bg-blue-900 text-white text-xs font-extrabold px-4 py-1 rounded-full uppercase tracking-wider">
-              {filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
-                ? `ग्राम पंचायतवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
-                : 'ग्राम पंचायतवार समेकित गोसवारा (समस्त विकासखण्ड)'}
+              {activeSubTab === 'monthly'
+                ? (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
+                    ? `माहवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
+                    : 'माहवार समेकित गोसवारा (समस्त विकासखण्ड)')
+                : (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
+                    ? `ग्राम पंचायतवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
+                    : 'ग्राम पंचायतवार समेकित गोसवारा (समस्त विकासखण्ड)')}
             </span>
           </div>
         </div>
@@ -691,6 +732,19 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
               <MessageSquare className="w-4 h-4 text-amber-700" />
               <span>3. समस्त टीप एवं सुधार निर्देश (All Remarks)</span>
             </button>
+            {isAdmin && (
+              <button
+                onClick={() => setActiveSubTab('monthly')}
+                className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
+                  activeSubTab === 'monthly'
+                    ? 'border-indigo-700 text-indigo-900 bg-indigo-50/70'
+                    : 'border-transparent text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                <Calendar className="w-4 h-4 text-indigo-700" />
+                <span>4. माहवार गोसवारा (Month-wise)</span>
+              </button>
+            )}
           </div>
 
           {/* Action buttons beside All Remarks */}
@@ -1047,6 +1101,203 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* VIEW 4: MONTH-WISE GOSWARA (ADMIN & BLOCK ADMIN ONLY) */}
+        {isAdmin && activeSubTab === 'monthly' && (
+          <div className="space-y-6">
+            <div className="bg-indigo-50 border border-indigo-200 p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 no-print">
+              <div>
+                <h3 className="font-bold text-indigo-950 text-sm flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-indigo-700" />
+                  <span>माहवार समेकित निरीक्षण गोसवारा (अब तक के समस्त माह)</span>
+                </h3>
+                <p className="text-xs text-indigo-800 mt-0.5">
+                  प्रथम निरीक्षण माह से वर्तमान माह तक का माहवार सारांश • जिस माह/पंचायत में निरीक्षण नहीं हुआ है वहाँ <strong>0</strong> प्रदर्शित है।
+                </p>
+              </div>
+              <div className="text-xs font-bold text-indigo-950 bg-white px-3 py-1.5 rounded-lg border border-indigo-300 shadow-sm shrink-0">
+                कुल निरीक्षण: {monthlyData?.totalInspections || 0} ({monthlyData?.months?.length || 0} माह)
+              </div>
+            </div>
+
+            {monthlyLoading ? (
+              <div className="py-12 text-center text-slate-500">
+                <RefreshCw className="w-7 h-7 mx-auto mb-2 animate-spin text-indigo-600" />
+                <p className="text-xs font-semibold">माहवार गोसवारा तैयार किया जा रहा है...</p>
+              </div>
+            ) : monthlyData && monthlyData.months && monthlyData.months.length > 0 ? (
+              <>
+                {/* A. Month × Category Summary */}
+                <div className="space-y-2">
+                  <h4 className="text-xs sm:text-sm font-black text-slate-800 px-1">
+                    क. माहवार एवं श्रेणीवार समेकित गोसवारा
+                  </h4>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border border-slate-300">
+                      <thead className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
+                        <tr>
+                          <th className="p-2.5 text-center w-10 border-r border-slate-300">क्र.</th>
+                          <th className="p-2.5 font-bold border-r border-slate-300 min-w-[120px]">माह</th>
+                          <th className="p-2.5 text-center font-black bg-indigo-100 text-indigo-950 border-r border-slate-300">कुल निरीक्षण</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-pink-700 font-bold">आंगनबाड़ी</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-blue-700 font-bold">शाला</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-emerald-700 font-bold">छात्रावास</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-amber-700 font-bold">राशन दुकान</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-purple-700 font-bold">ग्राम चौपाल</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-red-700 font-bold">स्वास्थ्य केन्द्र</th>
+                          <th className="p-2 text-center border-r border-slate-300 text-cyan-700 font-bold">पीएम आवास</th>
+                          <th className="p-2 text-center text-amber-900 font-bold">निर्माण कार्य</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {monthlyData.monthlyStats.map((row, idx) => (
+                          <tr key={row.month} className="hover:bg-indigo-50/40">
+                            <td className="p-2 text-center font-semibold text-slate-500 border-r border-slate-200">{idx + 1}</td>
+                            <td className="p-2 font-bold text-slate-900 border-r border-slate-200 whitespace-nowrap">{row.month}</td>
+                            <td className={`p-2 text-center font-black border-r border-slate-200 ${row.total ? 'bg-indigo-50 text-indigo-950' : 'text-slate-400'}`}>
+                              {row.total || 0}
+                            </td>
+                            {facilities.map(f => {
+                              const v = row[f.key] || 0;
+                              return (
+                                <td
+                                  key={f.key}
+                                  className={`p-2 text-center border-r border-slate-200 last:border-r-0 ${v ? 'font-bold text-slate-900' : 'text-slate-400'}`}
+                                >
+                                  {v}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm border-t-2 border-slate-900">
+                          <td colSpan={2} className="p-2.5 text-center">महायोग</td>
+                          <td className="p-2.5 text-center bg-indigo-700 text-white">{monthlyData.grandTotals?.total || 0}</td>
+                          <td className="p-2.5 text-center text-pink-200">{monthlyData.grandTotals?.anganwadi || 0}</td>
+                          <td className="p-2.5 text-center text-blue-200">{monthlyData.grandTotals?.school || 0}</td>
+                          <td className="p-2.5 text-center text-emerald-200">{monthlyData.grandTotals?.hostel || 0}</td>
+                          <td className="p-2.5 text-center text-amber-200">{monthlyData.grandTotals?.pds || 0}</td>
+                          <td className="p-2.5 text-center text-purple-200">{monthlyData.grandTotals?.chaupal || 0}</td>
+                          <td className="p-2.5 text-center text-red-200">{monthlyData.grandTotals?.health || 0}</td>
+                          <td className="p-2.5 text-center text-cyan-200">{monthlyData.grandTotals?.awas || 0}</td>
+                          <td className="p-2.5 text-center text-amber-300">{monthlyData.grandTotals?.nirman || 0}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* B. Block × Month Matrix (District Admin viewing all blocks) */}
+                {!isBlockAdmin && (!filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड') && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs sm:text-sm font-black text-slate-800 px-1">
+                      ख. विकासखण्डवार माहवार तुलनात्मक गोसवारा
+                    </h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border border-slate-300">
+                        <thead className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
+                          <tr>
+                            <th className="p-2.5 text-center w-10 border-r border-slate-300">क्र.</th>
+                            <th className="p-2.5 font-bold border-r border-slate-300 min-w-[140px]">विकासखण्ड</th>
+                            {monthlyData.months.map(m => (
+                              <th key={m} className="p-2 text-center border-r border-slate-300 font-bold whitespace-nowrap">{m}</th>
+                            ))}
+                            <th className="p-2.5 text-center font-black bg-blue-100 text-blue-950">कुल योग</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {monthlyData.blockStats.map((b, idx) => (
+                            <tr key={b.block} className="hover:bg-blue-50/40">
+                              <td className="p-2 text-center font-semibold text-slate-500 border-r border-slate-200">{idx + 1}</td>
+                              <td className="p-2 font-bold text-slate-900 border-r border-slate-200">{b.block}</td>
+                              {monthlyData.months.map(m => {
+                                const v = b.months?.[m] || 0;
+                                return (
+                                  <td
+                                    key={m}
+                                    className={`p-2 text-center border-r border-slate-200 ${v ? 'font-bold text-slate-900' : 'text-slate-400'}`}
+                                  >
+                                    {v}
+                                  </td>
+                                );
+                              })}
+                              <td className="p-2 text-center font-black bg-blue-50 text-blue-950">{b.total || 0}</td>
+                            </tr>
+                          ))}
+                          <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm">
+                            <td colSpan={2} className="p-2.5 text-center">महायोग</td>
+                            {monthlyData.months.map(m => (
+                              <td key={m} className="p-2.5 text-center">{monthlyData.grandTotals?.months?.[m] || 0}</td>
+                            ))}
+                            <td className="p-2.5 text-center bg-blue-700">{monthlyData.grandTotals?.total || 0}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* C. Panchayat × Month Matrix (ALL panchayats, showing 0 for missing months) */}
+                <div className="space-y-2">
+                  <h4 className="text-xs sm:text-sm font-black text-slate-800 px-1">
+                    {(!isBlockAdmin && (!filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड'))
+                      ? 'ग. ग्राम पंचायतवार माहवार गोसवारा (शून्य निरीक्षण सहित)'
+                      : 'ख. ग्राम पंचायतवार माहवार गोसवारा (शून्य निरीक्षण सहित)'}
+                  </h4>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border border-slate-300">
+                      <thead className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
+                        <tr>
+                          <th className="p-2.5 text-center w-10 border-r border-slate-300">क्र.</th>
+                          <th className="p-2.5 font-bold border-r border-slate-300 min-w-[140px]">ग्राम पंचायत</th>
+                          <th className="p-2.5 font-bold border-r border-slate-300">विकासखण्ड</th>
+                          {monthlyData.months.map(m => (
+                            <th key={m} className="p-2 text-center border-r border-slate-300 font-bold whitespace-nowrap">{m}</th>
+                          ))}
+                          <th className="p-2.5 text-center font-black bg-emerald-100 text-emerald-950">कुल योग</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {monthlyData.panchayatStats.map((p, idx) => (
+                          <tr key={`${p.block}_${p.panchayat}_${idx}`} className={p.total === 0 ? 'bg-rose-50/20 hover:bg-rose-50/40' : 'hover:bg-slate-50'}>
+                            <td className="p-2 text-center font-semibold text-slate-500 border-r border-slate-200">{idx + 1}</td>
+                            <td className="p-2 font-bold text-slate-900 border-r border-slate-200">{p.panchayat}</td>
+                            <td className="p-2 text-slate-600 border-r border-slate-200 whitespace-nowrap">{p.block || '-'}</td>
+                            {monthlyData.months.map(m => {
+                              const v = p.months?.[m] || 0;
+                              return (
+                                <td
+                                  key={m}
+                                  className={`p-2 text-center border-r border-slate-200 ${v > 0 ? 'font-bold text-emerald-800 bg-emerald-50/40' : 'text-slate-400'}`}
+                                >
+                                  {v}
+                                </td>
+                              );
+                            })}
+                            <td className={`p-2 text-center font-black ${p.total > 0 ? 'bg-emerald-50 text-emerald-950' : 'text-slate-400'}`}>
+                              {p.total || 0}
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm">
+                          <td colSpan={3} className="p-2.5 text-center">महायोग ({monthlyData.panchayatStats.length} ग्राम पंचायतें)</td>
+                          {monthlyData.months.map(m => (
+                            <td key={m} className="p-2.5 text-center">{monthlyData.grandTotals?.months?.[m] || 0}</td>
+                          ))}
+                          <td className="p-2.5 text-center bg-emerald-700">{monthlyData.grandTotals?.total || 0}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="p-8 text-center text-slate-400 text-xs">
+                माहवार गोसवारा के लिए कोई डेटा उपलब्ध नहीं है।
+              </div>
+            )}
           </div>
         )}
 
