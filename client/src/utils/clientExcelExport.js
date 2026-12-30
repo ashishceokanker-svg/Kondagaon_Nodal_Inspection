@@ -28,6 +28,7 @@ export async function exportGoswaraToExcelClient(filters = {}) {
       : `दिनांक: ${new Date().toLocaleDateString('hi-IN')}`);
   const isAllBlocks = !filters.block || filters.block === 'सभी विकासखण्ड' || filters.block === 'समस्त विकासखण्ड';
   const blockTitleText = !isAllBlocks ? `विकासखण्ड: ${filters.block}` : 'समस्त विकासखण्ड';
+  const officerTitleText = filters.officerName ? ` • नोडल अधिकारी: ${filters.officerName}` : '';
 
   const BLOCKS = ['फरसगांव', 'बड़ेराजपुर', 'केशकाल', 'कोण्डागांव', 'माकड़ी'];
 
@@ -35,7 +36,7 @@ export async function exportGoswaraToExcelClient(filters = {}) {
   const summaryRows = [
     ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
     ['नोडल अधिकारियों द्वारा क्षेत्रीय निरीक्षण का मासिक / पाक्षिक गोसवारा प्रतिवेदन'],
-    [`${blockTitleText} • ${dateText}`],
+    [`${blockTitleText}${officerTitleText} • ${dateText}`],
     ['ग्राम पंचायतवार समेकित गोसवारा'],
     [''],
     ['क्र.', 'विकासखण्ड', 'ग्राम पंचायत / स्थल', 'कुल निरीक्षण', 'आंगनबाड़ी', 'शाला', 'छात्रावास', 'उचित मूल्य दुकान', 'ग्राम चौपाल', 'स्वास्थ्य केन्द्र', 'पीएम आवास', 'निर्माण कार्य']
@@ -244,8 +245,9 @@ export async function exportGoswaraToExcelClient(filters = {}) {
     XLSX.utils.book_append_sheet(wb, wsSummary, `गोसवारा-${bName}`);
   }
 
-  // Fetch all 8 categories ONCE in parallel (chunked, zero base64 photos)
-  const [anganwadi, school, hostel, pds, chaupal, health, awas, nirman] = await Promise.all([
+  // Fetch all 8 categories + officers list in parallel (chunked, zero base64 photos)
+  const [officersList, anganwadi, school, hostel, pds, chaupal, health, awas, nirman] = await Promise.all([
+    API.getOfficers().catch(() => []),
     API.getInspectionsForExcel('anganwadi', filters),
     API.getInspectionsForExcel('school', filters),
     API.getInspectionsForExcel('hostel', filters),
@@ -255,6 +257,74 @@ export async function exportGoswaraToExcelClient(filters = {}) {
     API.getInspectionsForExcel('awas', filters),
     API.getInspectionsForExcel('nirman', filters),
   ]);
+
+  // Nodal Officer-wise Goswara Sheet
+  {
+    const offMap = {};
+    const mobToId = {};
+    const pFilter = (filters.panchayat && filters.panchayat !== 'सभी ग्राम पंचायतें' && filters.panchayat !== 'समस्त पंचायतें') ? filters.panchayat : '';
+    const onlyOffId = (filters.officerId && filters.officerId !== 'admin') ? filters.officerId : '';
+
+    (officersList || []).forEach(o => {
+      if (!o || !o.id) return;
+      if (onlyOffId && o.id !== onlyOffId) return;
+      if (!isAllBlocks && !matchBlock(o.block, filters.block)) return;
+      const oPanchs = Array.isArray(o.panchayats) ? o.panchayats : (o.panchayat ? [o.panchayat] : []);
+      if (pFilter && o.panchayat !== pFilter && !oPanchs.includes(pFilter)) return;
+      offMap[o.id] = {
+        name: o.name || '', designation: o.designation || '', mobile: o.mobile || '',
+        block: o.block || '', panchayat: o.panchayat || oPanchs.join(', '),
+        total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0
+      };
+      if (o.mobile) mobToId[String(o.mobile).trim()] = o.id;
+    });
+
+    const catLists = [
+      ['anganwadi', anganwadi], ['school', school], ['hostel', hostel], ['pds', pds],
+      ['chaupal', chaupal], ['health', health], ['awas', awas], ['nirman', nirman]
+    ];
+    catLists.forEach(([key, arr]) => {
+      (arr || []).forEach(r => {
+        const rid = r.officerId || r.officer_id || '';
+        const rmob = String(r.officerMobile || r.officer_mobile || '').trim();
+        let targetKey = offMap[rid] ? rid : (mobToId[rmob] || null);
+        if (!targetKey) {
+          targetKey = rid || (rmob ? `mob-${rmob}` : `name-${r.officerName || 'अज्ञात'}`);
+          if (!offMap[targetKey]) {
+            offMap[targetKey] = {
+              name: r.officerName || 'अज्ञात अधिकारी', designation: r.officerDesignation || '', mobile: rmob,
+              block: r.block || getBlockForPanchayat(r.panchayat) || '', panchayat: r.panchayat || '',
+              total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0
+            };
+          }
+        }
+        offMap[targetKey].total++;
+        offMap[targetKey][key]++;
+      });
+    });
+
+    const offRowsList = Object.values(offMap).sort((a, b) => (b.total - a.total) || (a.name || '').localeCompare(b.name || '', 'hi'));
+    const offSheetRows = [
+      ['कार्यालय कलेक्टर, जिला-कोण्डागांव (छत्तीसगढ़)'],
+      ['नोडल अधिकारीवार समेकित निरीक्षण गोसवारा प्रतिवेदन'],
+      [`${blockTitleText}${officerTitleText} • ${dateText}`],
+      [''],
+      ['क्र.', 'नोडल अधिकारी का नाम', 'पदनाम', 'मोबाइल', 'विकासखण्ड', 'ग्राम पंचायत', 'कुल निरीक्षण', 'आंगनबाड़ी', 'शाला', 'छात्रावास', 'उचित मूल्य दुकान', 'ग्राम चौपाल', 'स्वास्थ्य केन्द्र', 'पीएम आवास', 'निर्माण कार्य']
+    ];
+    const oTot = { total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
+    offRowsList.forEach((o, idx) => {
+      ['total', 'anganwadi', 'school', 'hostel', 'pds', 'chaupal', 'health', 'awas', 'nirman'].forEach(k => { oTot[k] += (o[k] || 0); });
+      offSheetRows.push([
+        idx + 1, o.name, o.designation, o.mobile, o.block, o.panchayat,
+        o.total, o.anganwadi, o.school, o.hostel, o.pds, o.chaupal, o.health, o.awas, o.nirman
+      ]);
+    });
+    offSheetRows.push([
+      '', `महायोग (${offRowsList.length} नोडल अधिकारी)`, '', '', '', '',
+      oTot.total, oTot.anganwadi, oTot.school, oTot.hostel, oTot.pds, oTot.chaupal, oTot.health, oTot.awas, oTot.nirman
+    ]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(offSheetRows), 'नोडल अधिकारीवार गोसवारा');
+  }
 
   // 2. Anganwadi Sheet
   const anganwadiRows = [
@@ -373,7 +443,8 @@ export async function exportGoswaraToExcelClient(filters = {}) {
   });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(nirmanRows), 'nirman karya');
 
-  const fileName = `Nodal_Goswara_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const safeOff = filters.officerName ? `_${String(filters.officerName).replace(/\s+/g, '_').slice(0, 20)}` : '';
+  const fileName = `Nodal_Goswara_Report${safeOff}_${new Date().toISOString().slice(0, 10)}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
 

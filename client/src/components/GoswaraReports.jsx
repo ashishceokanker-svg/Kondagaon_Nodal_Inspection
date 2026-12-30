@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FileSpreadsheet, Printer, Download, Filter, Eye, Trash2, Calendar, MapPin, Building, Baby, GraduationCap, Wheat, Landmark, Activity, Home, ArrowLeft, MessageSquare, RefreshCw, HardHat } from 'lucide-react';
+import { FileSpreadsheet, Printer, Download, Filter, Eye, Trash2, Calendar, MapPin, Building, Baby, GraduationCap, Wheat, Landmark, Activity, Home, ArrowLeft, MessageSquare, RefreshCw, HardHat, Users } from 'lucide-react';
 import { API } from '../api';
 import { DISTRICT_BLOCKS, getPanchayatsForBlock, getTodayDateString, getOfficerPanchayats, matchBlock, getBlockForPanchayat, MONTHS_LIST, getCurrentMonthString } from '../constants';
 import { exportGoswaraToExcelClient, exportMonthlyGoswaraToExcelClient } from '../utils/clientExcelExport';
@@ -24,6 +24,9 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   const [monthlyData, setMonthlyData] = useState(null);
   const [monthlyLoading, setMonthlyLoading] = useState(false);
   const [monthlyOfficerSearch, setMonthlyOfficerSearch] = useState('');
+  const [officersList, setOfficersList] = useState([]);
+  const [officerTabSearch, setOfficerTabSearch] = useState('');
+  const [officerTabStatus, setOfficerTabStatus] = useState('all'); // 'all' | 'active' | 'zero'
 
   // Filters: Locked to block for Block Admin, locked to officer panchayats for Nodal Officer
   const defaultMonth = officer?.selectedMonth || getCurrentMonthString();
@@ -33,14 +36,18 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
         block: '',
         panchayat: '',
         month: defaultMonth,
-        officerId: ''
+        officerId: '',
+        officerMobile: '',
+        officerName: ''
       };
     } else if (isBlockAdmin) {
       return {
         block: lockedBlock,
         panchayat: '',
         month: defaultMonth,
-        officerId: ''
+        officerId: '',
+        officerMobile: '',
+        officerName: ''
       };
     } else {
       return {
@@ -48,7 +55,9 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
         panchayat: officerPanchayats.length === 1 ? officerPanchayats[0] : '',
         panchayats: officerPanchayats,
         month: defaultMonth,
-        officerId: officer?.id || ''
+        officerId: officer?.id || '',
+        officerMobile: officer?.mobile || '',
+        officerName: officer?.name || ''
       };
     }
   });
@@ -61,8 +70,13 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     API.getMasters()
       .then(m => { if (mounted) setMasters(m); })
       .catch(e => console.error(e));
+    if (isAdmin) {
+      API.getOfficers()
+        .then(list => { if (mounted && Array.isArray(list)) setOfficersList(list); })
+        .catch(e => console.error(e));
+    }
     return () => { mounted = false; };
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     loadGoswaraData();
@@ -167,7 +181,8 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       const effectiveFilters = {
         block: isBlockAdmin ? lockedBlock : filters.block,
         panchayat: filters.panchayat,
-        officerId: ''
+        officerId: filters.officerId || '',
+        officerMobile: filters.officerMobile || ''
       };
       const data = await API.getMonthlyGoswaraSummary(effectiveFilters, { forceRefresh });
       setMonthlyData(data);
@@ -199,6 +214,8 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       ...filters,
       block: isBlockAdmin ? lockedBlock : filters.block,
       officerId: isAdmin ? (filters.officerId || '') : (officer?.id || ''),
+      officerMobile: isAdmin ? (filters.officerMobile || '') : (officer?.mobile || ''),
+      officerName: isAdmin ? (filters.officerName || '') : (officer?.name || ''),
       panchayats: isAdmin ? null : (filters.panchayat ? [filters.panchayat] : officerPanchayats)
     };
     setExcelLoading(true);
@@ -293,7 +310,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
   }, [goswaraData?.panchayatStats, isAdmin, filters.block, filters.panchayat, officerPanchayats, officer?.block]);
 
   const { displayedTotalInspections, displayedTypeStats } = React.useMemo(() => {
-    if (isAdmin && !filters.block && !filters.panchayat) {
+    if (isAdmin && !filters.block && !filters.panchayat && !filters.officerId) {
       const ts = {};
       facilities.forEach(f => {
         const raw = goswaraData?.typeStats?.[f.key];
@@ -317,7 +334,104 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       displayedTotalInspections: total,
       displayedTypeStats: ts
     };
-  }, [isAdmin, goswaraData, displayedPanchayatStats, filters.block, filters.panchayat]);
+  }, [isAdmin, goswaraData, displayedPanchayatStats, filters.block, filters.panchayat, filters.officerId]);
+
+  // Filtered Nodal Officer dropdown options (for Admin / Block Admin)
+  const availableOfficers = React.useMemo(() => {
+    if (!isAdmin) return [];
+    const targetBlock = isBlockAdmin ? lockedBlock : filters.block;
+    const targetPanchayat = filters.panchayat;
+    return (officersList || [])
+      .filter(o => {
+        if (!o || !o.id) return false;
+        if (targetBlock && targetBlock !== 'सभी विकासखण्ड' && targetBlock !== 'समस्त विकासखण्ड') {
+          if (!matchBlock(o.block, targetBlock)) return false;
+        }
+        if (targetPanchayat && targetPanchayat !== 'सभी ग्राम पंचायतें' && targetPanchayat !== 'समस्त पंचायतें') {
+          const oPanchs = Array.isArray(o.panchayats) ? o.panchayats : (o.panchayat ? [o.panchayat] : []);
+          if (o.panchayat !== targetPanchayat && !oPanchs.includes(targetPanchayat)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'hi'));
+  }, [isAdmin, isBlockAdmin, lockedBlock, officersList, filters.block, filters.panchayat]);
+
+  // Nodal Officer-wise Goswara stats (matches Tab 1 total 100%, includes 0-inspection officers)
+  const nodalOfficerStats = React.useMemo(() => {
+    if (!isAdmin) return [];
+    const offMap = {};
+    const mobToId = {};
+    const targetBlock = isBlockAdmin ? lockedBlock : filters.block;
+    const targetPanchayat = filters.panchayat;
+    const onlyOffId = filters.officerId || '';
+
+    (officersList || []).forEach(o => {
+      if (!o || !o.id) return;
+      if (onlyOffId && o.id !== onlyOffId) return;
+      if (targetBlock && targetBlock !== 'सभी विकासखण्ड' && targetBlock !== 'समस्त विकासखण्ड') {
+        if (!matchBlock(o.block, targetBlock)) return;
+      }
+      if (targetPanchayat && targetPanchayat !== 'सभी ग्राम पंचायतें' && targetPanchayat !== 'समस्त पंचायतें') {
+        const oPanchs = Array.isArray(o.panchayats) ? o.panchayats : (o.panchayat ? [o.panchayat] : []);
+        if (o.panchayat !== targetPanchayat && !oPanchs.includes(targetPanchayat)) return;
+      }
+      offMap[o.id] = {
+        officerId: o.id,
+        name: o.name || '',
+        designation: o.designation || '',
+        mobile: o.mobile || '',
+        block: o.block || '',
+        panchayat: o.panchayat || (Array.isArray(o.panchayats) ? o.panchayats.join(', ') : ''),
+        total: 0,
+        anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0
+      };
+      if (o.mobile) mobToId[String(o.mobile).trim()] = o.id;
+    });
+
+    (goswaraData?.allInspections || []).forEach(rec => {
+      const t = rec._type;
+      if (!t) return;
+      const rid = rec.officerId || rec.officer_id || '';
+      const rmob = String(rec.officerMobile || rec.officer_mobile || '').trim();
+      let targetKey = offMap[rid] ? rid : (mobToId[rmob] || null);
+      if (!targetKey) {
+        if (onlyOffId) return;
+        targetKey = rid || (rmob ? `mob-${rmob}` : `name-${rec.officerName || 'अज्ञात'}`);
+        if (!offMap[targetKey]) {
+          offMap[targetKey] = {
+            officerId: rid || targetKey,
+            name: rec.officerName || 'अज्ञात अधिकारी',
+            designation: rec.officerDesignation || '',
+            mobile: rmob,
+            block: rec.block || getBlockForPanchayat(rec.panchayat) || '',
+            panchayat: rec.panchayat || '',
+            total: 0,
+            anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0
+          };
+        }
+      }
+      offMap[targetKey].total++;
+      if (offMap[targetKey][t] !== undefined) offMap[targetKey][t]++;
+    });
+
+    let list = Object.values(offMap);
+    if (officerTabStatus === 'active') list = list.filter(o => o.total > 0);
+    else if (officerTabStatus === 'zero') list = list.filter(o => o.total === 0);
+
+    const q = officerTabSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(o =>
+        (o.name || '').toLowerCase().includes(q) ||
+        (o.designation || '').toLowerCase().includes(q) ||
+        (o.panchayat || '').toLowerCase().includes(q) ||
+        (o.block || '').toLowerCase().includes(q) ||
+        (o.mobile || '').includes(q)
+      );
+    }
+
+    list.sort((a, b) => (b.total - a.total) || (a.name || '').localeCompare(b.name || '', 'hi'));
+    return list;
+  }, [isAdmin, isBlockAdmin, lockedBlock, officersList, goswaraData?.allInspections, filters.block, filters.panchayat, filters.officerId, officerTabStatus, officerTabSearch]);
 
   const displayedFacilityRecords = React.useMemo(() => {
     if (isAdmin) return facilityRecords;
@@ -486,16 +600,16 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
               <span className="bg-amber-100 text-amber-950 border border-amber-300 font-bold px-2 py-0.5 rounded text-[11px] flex items-center gap-1.5">
                 <span>{isBlockAdmin ? `🏢 ब्लॉक एडमिन फ़िल्टर (विकासखण्ड: ${lockedBlock})` : '🛡️ एडमिन खोज एवं फ़िल्टर (Search Options)'}</span>
               </span>
-              {((!isBlockAdmin && filters.block) || filters.panchayat || (filters.month && filters.month !== defaultMonth)) && (
+              {((!isBlockAdmin && filters.block) || filters.panchayat || filters.officerId || (filters.month && filters.month !== defaultMonth)) && (
                 <button
-                  onClick={() => setFilters({ ...filters, block: isBlockAdmin ? lockedBlock : '', panchayat: '', month: defaultMonth })}
+                  onClick={() => setFilters({ ...filters, block: isBlockAdmin ? lockedBlock : '', panchayat: '', officerId: '', officerMobile: '', officerName: '', month: defaultMonth })}
                   className="text-xs text-rose-600 hover:underline font-bold"
                 >
                   फ़िल्टर रीसेट करें
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   माह का चयन करें (Month Filter){activeSubTab === 'monthly' ? ' — सभी माह सक्रिय' : ''}
@@ -520,7 +634,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                   disabled={isBlockAdmin}
                   onChange={e => {
                     if (isBlockAdmin) return;
-                    setFilters({ ...filters, block: e.target.value, panchayat: '' });
+                    setFilters({ ...filters, block: e.target.value, panchayat: '', officerId: '', officerMobile: '', officerName: '' });
                   }}
                   className={`w-full p-2.5 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none ${isBlockAdmin ? 'bg-slate-100 cursor-not-allowed' : 'bg-white'}`}
                 >
@@ -535,12 +649,41 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">ग्राम पंचायत</label>
                 <select
                   value={filters.panchayat}
-                  onChange={e => setFilters({ ...filters, panchayat: e.target.value })}
+                  onChange={e => setFilters({ ...filters, panchayat: e.target.value, officerId: '', officerMobile: '', officerName: '' })}
                   className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 >
                   <option value="">-- सभी ग्राम पंचायतें --</option>
                   {getPanchayatsForBlock(filters.block).map(p => (
                     <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">नोडल अधिकारी (Nodal Officer)</label>
+                <select
+                  value={filters.officerId || ''}
+                  onChange={e => {
+                    const id = e.target.value;
+                    if (!id) {
+                      setFilters({ ...filters, officerId: '', officerMobile: '', officerName: '' });
+                    } else {
+                      const found = availableOfficers.find(o => o.id === id);
+                      setFilters({
+                        ...filters,
+                        officerId: id,
+                        officerMobile: found?.mobile || '',
+                        officerName: found?.name || ''
+                      });
+                    }
+                  }}
+                  className="w-full p-2.5 border border-slate-300 rounded-xl bg-white text-xs font-semibold focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                >
+                  <option value="">-- सभी नोडल अधिकारी (All) --</option>
+                  {availableOfficers.map(o => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}{o.panchayat ? ` (${o.panchayat})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -657,7 +800,11 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
         {/* Web View: Title pill + Excel & PDF buttons ALWAYS on ONE top line */}
         <div className="no-print flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 mb-3 pb-2 border-b border-slate-100">
           <span className="inline-block bg-blue-900 text-white text-xs sm:text-sm font-extrabold px-4 py-1.5 rounded-full uppercase tracking-wider shadow-sm whitespace-nowrap">
-            {activeSubTab === 'monthly' ? 'माहवार समेकित गोसवारा (सभी माह)' : 'ग्राम पंचायतवार समेकित गोसवारा'}
+            {activeSubTab === 'monthly'
+              ? 'माहवार समेकित गोसवारा (सभी माह)'
+              : activeSubTab === 'officer'
+                ? 'नोडल अधिकारीवार समेकित गोसवारा'
+                : (filters.officerName ? `गोसवारा: ${filters.officerName}` : 'ग्राम पंचायतवार समेकित गोसवारा')}
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -702,6 +849,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
               ? `विकासखण्ड: ${filters.block}` 
               : 'समस्त विकासखण्ड'}
             {filters.panchayat ? ` • ग्राम पंचायत: ${filters.panchayat}` : ''}
+            {filters.officerName ? ` • नोडल अधिकारी: ${filters.officerName}` : ''}
             {' • '}
             <span>{activeSubTab === 'monthly' ? `समस्त माह (दिनांक: ${new Date().toLocaleDateString('hi-IN')})` : dateRangeDisplay}</span>
           </p>
@@ -711,9 +859,13 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                 ? (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
                     ? `माहवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
                     : 'माहवार समेकित गोसवारा (समस्त विकासखण्ड)')
-                : (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
-                    ? `ग्राम पंचायतवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
-                    : 'ग्राम पंचायतवार समेकित गोसवारा (समस्त विकासखण्ड)')}
+                : activeSubTab === 'officer'
+                  ? (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
+                      ? `नोडल अधिकारीवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
+                      : 'नोडल अधिकारीवार समेकित गोसवारा (समस्त विकासखण्ड)')
+                  : (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड'
+                      ? `ग्राम पंचायतवार समेकित गोसवारा (विकासखण्ड: ${filters.block})`
+                      : 'ग्राम पंचायतवार समेकित गोसवारा (समस्त विकासखण्ड)')}
             </span>
           </div>
         </div>
@@ -764,6 +916,19 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
             >
               <Calendar className="w-4 h-4 text-indigo-700" />
               <span>4. माहवार गोसवारा (Month-wise)</span>
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              onClick={() => setActiveSubTab('officer')}
+              className={`py-2 px-3 sm:px-4 border-b-2 transition flex items-center gap-1.5 ${
+                activeSubTab === 'officer'
+                  ? 'border-teal-700 text-teal-900 bg-teal-50/70'
+                  : 'border-transparent text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <Users className="w-4 h-4 text-teal-700" />
+              <span>5. नोडल अधिकारीवार गोसवारा</span>
             </button>
           )}
         </div>
@@ -1381,6 +1546,142 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                 माहवार गोसवारा के लिए कोई डेटा उपलब्ध नहीं है।
               </div>
             )}
+          </div>
+        )}
+
+        {/* VIEW 5: NODAL OFFICER-WISE GOSWARA (ADMIN & BLOCK ADMIN ONLY) */}
+        {isAdmin && activeSubTab === 'officer' && (
+          <div className="space-y-4">
+            <div className="bg-teal-50 border border-teal-200 p-3.5 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 no-print">
+              <div>
+                <h3 className="font-bold text-teal-950 text-sm flex items-center gap-2">
+                  <Users className="w-4 h-4 text-teal-700" />
+                  <span>नोडल अधिकारीवार समेकित निरीक्षण गोसवारा</span>
+                </h3>
+                <p className="text-xs text-teal-800 mt-0.5">
+                  ऊपर ड्रॉपडाउन से किसी भी नोडल अधिकारी या <strong>सभी नोडल अधिकारी (All)</strong> चुनें • किसी अधिकारी के सामने 👁️ पर क्लिक करके उनके समस्त निरीक्षण देखें।
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-xl border border-teal-300 bg-white overflow-hidden text-[11px] font-bold">
+                  {[
+                    { key: 'all', label: 'सभी' },
+                    { key: 'active', label: 'निरीक्षण किया (>0)' },
+                    { key: 'zero', label: 'शून्य (0)' }
+                  ].map(st => (
+                    <button
+                      key={st.key}
+                      onClick={() => setOfficerTabStatus(st.key)}
+                      className={`px-2.5 py-1.5 transition ${officerTabStatus === st.key ? 'bg-teal-700 text-white' : 'text-teal-900 hover:bg-teal-50'}`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={officerTabSearch}
+                  onChange={e => setOfficerTabSearch(e.target.value)}
+                  placeholder="नाम / पंचायत / मोबाइल से खोजें..."
+                  className="text-xs px-3 py-1.5 rounded-xl border border-teal-300 bg-white w-full sm:w-56 focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left border border-slate-300">
+                <thead className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
+                  <tr>
+                    <th className="p-2.5 text-center w-10 border-r border-slate-300">क्र.</th>
+                    <th className="p-2.5 font-bold border-r border-slate-300 min-w-[170px]">नोडल अधिकारी / पदनाम / मोबाइल</th>
+                    <th className="p-2.5 font-bold border-r border-slate-300">विकासखण्ड</th>
+                    <th className="p-2.5 font-bold border-r border-slate-300 min-w-[120px]">आवंटित ग्राम पंचायत</th>
+                    <th className="p-2.5 text-center font-black bg-teal-100 text-teal-950 border-r border-slate-300">कुल निरीक्षण</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-pink-700 font-bold">आंगनबाड़ी</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-blue-700 font-bold">शाला</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-emerald-700 font-bold">छात्रावास</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-amber-700 font-bold">राशन दुकान</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-purple-700 font-bold">ग्राम चौपाल</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-red-700 font-bold">स्वास्थ्य केन्द्र</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-cyan-700 font-bold">पीएम आवास</th>
+                    <th className="p-2 text-center border-r border-slate-300 text-amber-900 font-bold">निर्माण कार्य</th>
+                    <th className="p-2 text-center no-print w-16">विवरण</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {nodalOfficerStats.length > 0 ? (
+                    <>
+                      {nodalOfficerStats.map((o, idx) => (
+                        <tr key={o.officerId || idx} className={o.total === 0 ? 'bg-amber-50/25 hover:bg-amber-50/50' : 'hover:bg-slate-50'}>
+                          <td className="p-2 text-center font-semibold text-slate-500 border-r border-slate-200">{idx + 1}</td>
+                          <td className="p-2 border-r border-slate-200">
+                            <div className="font-bold text-slate-900">{o.name}</div>
+                            {o.designation && <div className="text-[10px] text-slate-500">{o.designation}</div>}
+                            {o.mobile && <div className="text-[10px] text-slate-500 font-mono">{o.mobile}</div>}
+                          </td>
+                          <td className="p-2 text-slate-700 border-r border-slate-200 whitespace-nowrap">{o.block || '-'}</td>
+                          <td className="p-2 font-semibold text-slate-800 border-r border-slate-200">{o.panchayat || '-'}</td>
+                          <td className={`p-2 text-center font-black border-r border-slate-200 ${o.total > 0 ? 'bg-teal-50 text-teal-950' : 'text-slate-400'}`}>
+                            {o.total}
+                          </td>
+                          {facilities.map(f => {
+                            const v = o[f.key] || 0;
+                            return (
+                              <td
+                                key={f.key}
+                                className={`p-2 text-center border-r border-slate-200 ${v > 0 ? 'font-bold text-slate-900' : 'text-slate-300'}`}
+                              >
+                                {v > 0 ? v : 0}
+                              </td>
+                            );
+                          })}
+                          <td className="p-2 text-center no-print">
+                            <button
+                              onClick={() => {
+                                setFilters(prev => ({
+                                  ...prev,
+                                  officerId: o.officerId,
+                                  officerMobile: o.mobile || '',
+                                  officerName: o.name || ''
+                                }));
+                                setActiveSubTab('remarks');
+                              }}
+                              className="p-1.5 text-teal-700 hover:bg-teal-50 rounded-lg inline-flex items-center justify-center"
+                              title="इस अधिकारी के समस्त निरीक्षण देखें"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-900 text-white font-black text-xs sm:text-sm border-t-2 border-slate-900">
+                        <td colSpan={4} className="p-2.5 text-center">
+                          महायोग ({nodalOfficerStats.length} नोडल अधिकारी)
+                        </td>
+                        <td className="p-2.5 text-center bg-teal-700 text-white font-black text-sm">
+                          {nodalOfficerStats.reduce((s, o) => s + (o.total || 0), 0)}
+                        </td>
+                        <td className="p-2.5 text-center text-pink-200">{nodalOfficerStats.reduce((s, o) => s + (o.anganwadi || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-blue-200">{nodalOfficerStats.reduce((s, o) => s + (o.school || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-emerald-200">{nodalOfficerStats.reduce((s, o) => s + (o.hostel || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-amber-200">{nodalOfficerStats.reduce((s, o) => s + (o.pds || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-purple-200">{nodalOfficerStats.reduce((s, o) => s + (o.chaupal || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-red-200">{nodalOfficerStats.reduce((s, o) => s + (o.health || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-cyan-200">{nodalOfficerStats.reduce((s, o) => s + (o.awas || 0), 0)}</td>
+                        <td className="p-2.5 text-center text-amber-300">{nodalOfficerStats.reduce((s, o) => s + (o.nirman || 0), 0)}</td>
+                        <td className="no-print"></td>
+                      </tr>
+                    </>
+                  ) : (
+                    <tr>
+                      <td colSpan={14} className="p-8 text-center text-slate-400">
+                        {loading ? 'लोड हो रहा है...' : 'चयनित फ़िल्टर के अनुसार कोई नोडल अधिकारी उपलब्ध नहीं है।'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

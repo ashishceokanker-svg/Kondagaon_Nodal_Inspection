@@ -75,7 +75,12 @@ function shouldTryLocalServer() {
 function applyInspectionFilters(items, filters = {}) {
   let result = items;
   if (filters.officerId && filters.officerId !== 'admin') {
-    result = result.filter(item => item.officerId === filters.officerId || item.officer_id === filters.officerId);
+    const mob = String(filters.officerMobile || '').trim();
+    result = result.filter(item =>
+      item.officerId === filters.officerId ||
+      item.officer_id === filters.officerId ||
+      (mob && String(item.officerMobile || item.officer_mobile || '').trim() === mob)
+    );
   }
   if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
     result = result.filter(item => matchBlock(item.block || getBlockForPanchayat(item.panchayat), filters.block));
@@ -989,7 +994,8 @@ export const API = {
   // Inspections CRUD (Lightweight mode by default for ultra-fast reports & zero timeouts)
   async getInspections(type, filters = {}, options = {}) {
     const forceRefresh = Boolean(options.forceRefresh);
-    const cacheKey = `${type}:${filters.officerId && filters.officerId !== 'admin' ? filters.officerId : 'all'}`;
+    const useServerOfficerFilter = Boolean(filters.officerId && filters.officerId !== 'admin' && !filters.officerMobile);
+    const cacheKey = `${type}:${useServerOfficerFilter ? filters.officerId : 'all'}`;
 
     // Helper to merge matching offline drafts
     const mergeDrafts = (mapped) => {
@@ -1038,7 +1044,7 @@ export const API = {
           } else {
             const lightCols = getLightSelectCols(type);
             let query = supabase.from(`inspections_${type}`).select(lightCols);
-            if (filters.officerId && filters.officerId !== 'admin') {
+            if (useServerOfficerFilter) {
               query = query.eq('officer_id', filters.officerId);
             }
             query = query.order('created_at', { ascending: false }).limit(5000);
@@ -1158,7 +1164,7 @@ export const API = {
           .order('created_at', { ascending: false })
           .range(offset, offset + CHUNK_SIZE - 1);
 
-        if (filters.officerId && filters.officerId !== 'admin') {
+        if (filters.officerId && filters.officerId !== 'admin' && !filters.officerMobile) {
           query = query.eq('officer_id', filters.officerId);
         }
 
@@ -1173,7 +1179,7 @@ export const API = {
               .select(excelCols)
               .order('created_at', { ascending: false })
               .range(sub, sub + SMALL_CHUNK - 1);
-            if (filters.officerId && filters.officerId !== 'admin') {
+            if (filters.officerId && filters.officerId !== 'admin' && !filters.officerMobile) {
               subQ = subQ.eq('officer_id', filters.officerId);
             }
             const subRes = await subQ;
@@ -1542,6 +1548,7 @@ export const API = {
     // Always query without month filter so we get ALL months' records in one fast parallel sweep
     const baseFilters = {
       officerId: filters.officerId || '',
+      officerMobile: filters.officerMobile || '',
       block: blockFilter,
       panchayat: panchayatFilter,
       panchayats: filters.panchayats || null
@@ -1651,6 +1658,7 @@ export const API = {
     const mobileToOfficerId = {};
     (officersList || []).forEach(off => {
       if (!off || !off.id) return;
+      if (filters.officerId && filters.officerId !== 'admin' && off.id !== filters.officerId) return;
       if (blockFilter && !matchBlock(off.block, blockFilter)) return;
       if (panchayatFilter) {
         const offPanchayats = Array.isArray(off.panchayats) ? off.panchayats : (off.panchayat ? [off.panchayat] : []);
