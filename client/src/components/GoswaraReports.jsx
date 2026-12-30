@@ -447,6 +447,45 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
     return allRemarksRecords.filter(r => allowed.includes(r.panchayat));
   }, [isAdmin, allRemarksRecords, filters.panchayat, officerPanchayats]);
 
+  // Group All Remarks by Nodal Officer when Admin has "All Nodal Officers" selected
+  const groupedRemarksByOfficer = React.useMemo(() => {
+    if (!isAdmin || filters.officerId) return [];
+    const byId = {};
+    const mobToId = {};
+    (officersList || []).forEach(o => {
+      if (!o || !o.id) return;
+      byId[o.id] = o;
+      if (o.mobile) mobToId[String(o.mobile).trim()] = o.id;
+    });
+
+    const groups = {};
+    (displayedRemarksRecords || []).forEach(rec => {
+      const rid = rec.officerId || rec.officer_id || '';
+      const rmob = String(rec.officerMobile || rec.officer_mobile || '').trim();
+      const matchedId = byId[rid] ? rid : (mobToId[rmob] || '');
+      const masterOff = matchedId ? byId[matchedId] : null;
+      const gKey = matchedId || rid || (rmob ? `mob-${rmob}` : `name-${rec.officerName || 'अज्ञात'}`);
+
+      if (!groups[gKey]) {
+        groups[gKey] = {
+          key: gKey,
+          officerId: matchedId || rid,
+          name: masterOff?.name || rec.officerName || 'अज्ञात अधिकारी',
+          designation: masterOff?.designation || rec.officerDesignation || '',
+          mobile: masterOff?.mobile || rmob,
+          block: masterOff?.block || rec.block || getBlockForPanchayat(rec.panchayat) || '',
+          panchayat: masterOff?.panchayat || (Array.isArray(masterOff?.panchayats) ? masterOff.panchayats.join(', ') : (rec.panchayat || '')),
+          records: []
+        };
+      }
+      groups[gKey].records.push(rec);
+    });
+
+    return Object.values(groups).sort(
+      (a, b) => (b.records.length - a.records.length) || (a.name || '').localeCompare(b.name || '', 'hi')
+    );
+  }, [isAdmin, filters.officerId, officersList, displayedRemarksRecords]);
+
   const dateRangeDisplay = React.useMemo(() => {
     if (filters.month) {
       return `${filters.month} (आज दिनांक: ${new Date().toLocaleDateString('hi-IN')})`;
@@ -1166,10 +1205,18 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                   सभी 8 श्रेणियों के निरीक्षणों में दर्ज की गई विस्तृत टिप्पणियां एवं सुधार निर्देश का समेकित पंजी
                 </p>
               </div>
-              <div className="text-xs font-bold text-amber-900 bg-white px-3 py-1 rounded-lg border border-amber-300 shadow-sm self-start sm:self-auto">
-                कुल प्रविष्टियां: {displayedRemarksRecords.length}
+              <div className="text-xs font-bold text-amber-900 bg-white px-3 py-1 rounded-lg border border-amber-300 shadow-sm self-start sm:self-auto whitespace-nowrap">
+                {isAdmin && !filters.officerId
+                  ? `नोडल अधिकारी: ${groupedRemarksByOfficer.length} • कुल प्रविष्टियां: ${displayedRemarksRecords.length}`
+                  : `कुल प्रविष्टियां: ${displayedRemarksRecords.length}`}
               </div>
             </div>
+
+            {isAdmin && !filters.officerId && displayedRemarksRecords.length > 0 && (
+              <div className="text-[11px] font-bold text-teal-900 bg-teal-50 border border-teal-200 px-3 py-1.5 rounded-lg no-print">
+                सभी नोडल अधिकारी चयनित — समस्त टीप <strong>नोडल अधिकारीवार</strong> क्रम में प्रदर्शित हैं। किसी एक अधिकारी के लिए ऊपर से नाम चुनें।
+              </div>
+            )}
 
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left border border-slate-200">
@@ -1189,71 +1236,162 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {displayedRemarksRecords.length > 0 ? (
-                    displayedRemarksRecords.map((rec, idx) => {
-                      const tip = getRecordTip(rec);
-                      return (
-                        <tr key={rec.id || idx} className="hover:bg-slate-50 align-top">
-                          <td className="p-2.5 text-center font-semibold text-slate-500 border-r">{idx + 1}</td>
-                          <td className="p-2.5 font-medium border-r whitespace-nowrap">{rec.date || rec.inspectionDate}</td>
-                          <td className="p-2.5 border-r">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${rec.facilityColor || 'bg-slate-100 text-slate-700'}`}>
-                              {rec.facilityTypeName}
-                            </span>
-                          </td>
-                          <td className="p-2.5 font-bold text-slate-900 border-r">
-                            <div>{getFacilitySiteName(rec)}</div>
-                            {rec.latitude && rec.longitude && (
-                              <a
-                                href={`https://www.google.com/maps?q=${rec.latitude},${rec.longitude}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[10px] text-emerald-700 hover:text-emerald-900 font-medium inline-flex items-center gap-1 mt-0.5"
-                              >
-                                <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
-                                <span>{rec.latitude}, {rec.longitude}</span>
-                              </a>
-                            )}
-                          </td>
-                          <td className="p-2.5 border-r">
-                            <span className="font-semibold text-slate-800">{rec.panchayat || rec.village || '-'}</span>
-                            {rec.block && <span className="text-[10px] text-slate-500 block">({rec.block})</span>}
-                          </td>
-                          <td className="p-2.5 border-r">
-                            <span className="font-semibold text-slate-900">{rec.officerName}</span>
-                            {rec.officerDesignation && <span className="text-[10px] text-slate-500 block">{rec.officerDesignation}</span>}
-                          </td>
-                          <td className="p-2.5 border-r">
-                            {tip ? (
-                              <div className="bg-amber-50/80 border border-amber-300 text-amber-950 p-2.5 rounded-lg text-xs leading-relaxed whitespace-pre-wrap font-medium">
-                                {tip}
+                    (isAdmin && !filters.officerId) ? (
+                      groupedRemarksByOfficer.map((grp, gIdx) => (
+                        <React.Fragment key={grp.key}>
+                          <tr className="bg-teal-100/90 text-slate-900 border-y-2 border-teal-400">
+                            <td colSpan={8} className="p-2 px-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-xs sm:text-sm font-black text-teal-950">
+                                  {gIdx + 1}. 👤 {grp.name}
+                                  {grp.designation && <span className="font-semibold text-slate-700 text-[11px] ml-1.5">({grp.designation})</span>}
+                                  {grp.mobile && <span className="font-mono text-slate-700 text-[11px] ml-2">📞 {grp.mobile}</span>}
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px] font-bold">
+                                  <span className="text-slate-700">
+                                    {grp.block ? `${grp.block}` : ''}{grp.panchayat ? ` • ${grp.panchayat}` : ''}
+                                  </span>
+                                  <span className="bg-teal-800 text-white px-2.5 py-0.5 rounded-full">
+                                    कुल निरीक्षण: {grp.records.length}
+                                  </span>
+                                </div>
                               </div>
-                            ) : (
-                              <span className="text-[11px] text-slate-400 italic">निरंक (कोई विशेष टीप दर्ज नहीं)</span>
-                            )}
-                          </td>
-                          <td className="p-2.5 text-center no-print">
-                            <div className="flex items-center justify-center gap-1">
-                              <button
-                                onClick={() => onSelectInspection({ type: rec.facilityKey, record: rec })}
-                                className="p-1 text-blue-700 hover:bg-blue-50 rounded"
-                                title="विवरण देखें"
-                              >
-                                <Eye className="w-4 h-4" />
-                              </button>
-                              {canDelete && (
-                                <button
-                                  onClick={() => handleDeleteRecord(rec.facilityKey, rec.id)}
-                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded"
-                                  title="हटाएं"
+                            </td>
+                          </tr>
+                          {grp.records.map((rec, idx) => {
+                            const tip = getRecordTip(rec);
+                            return (
+                              <tr key={rec.id || `${grp.key}-${idx}`} className="hover:bg-slate-50 align-top">
+                                <td className="p-2.5 text-center font-semibold text-slate-500 border-r">{idx + 1}</td>
+                                <td className="p-2.5 font-medium border-r whitespace-nowrap">{rec.date || rec.inspectionDate}</td>
+                                <td className="p-2.5 border-r">
+                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${rec.facilityColor || 'bg-slate-100 text-slate-700'}`}>
+                                    {rec.facilityTypeName}
+                                  </span>
+                                </td>
+                                <td className="p-2.5 font-bold text-slate-900 border-r">
+                                  <div>{getFacilitySiteName(rec)}</div>
+                                  {rec.latitude && rec.longitude && (
+                                    <a
+                                      href={`https://www.google.com/maps?q=${rec.latitude},${rec.longitude}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-[10px] text-emerald-700 hover:text-emerald-900 font-medium inline-flex items-center gap-1 mt-0.5"
+                                    >
+                                      <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
+                                      <span>{rec.latitude}, {rec.longitude}</span>
+                                    </a>
+                                  )}
+                                </td>
+                                <td className="p-2.5 border-r">
+                                  <span className="font-semibold text-slate-800">{rec.panchayat || rec.village || '-'}</span>
+                                  {rec.block && <span className="text-[10px] text-slate-500 block">({rec.block})</span>}
+                                </td>
+                                <td className="p-2.5 border-r">
+                                  <span className="font-semibold text-slate-900">{rec.officerName}</span>
+                                  {rec.officerDesignation && <span className="text-[10px] text-slate-500 block">{rec.officerDesignation}</span>}
+                                </td>
+                                <td className="p-2.5 border-r">
+                                  {tip ? (
+                                    <div className="bg-amber-50/80 border border-amber-300 text-amber-950 p-2.5 rounded-lg text-xs leading-relaxed whitespace-pre-wrap font-medium">
+                                      {tip}
+                                    </div>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-400 italic">निरंक (कोई विशेष टीप दर्ज नहीं)</span>
+                                  )}
+                                </td>
+                                <td className="p-2.5 text-center no-print">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      onClick={() => onSelectInspection({ type: rec.facilityKey, record: rec })}
+                                      className="p-1 text-blue-700 hover:bg-blue-50 rounded"
+                                      title="विवरण देखें"
+                                    >
+                                      <Eye className="w-4 h-4" />
+                                    </button>
+                                    {canDelete && (
+                                      <button
+                                        onClick={() => handleDeleteRecord(rec.facilityKey, rec.id)}
+                                        className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                        title="हटाएं"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))
+                    ) : (
+                      displayedRemarksRecords.map((rec, idx) => {
+                        const tip = getRecordTip(rec);
+                        return (
+                          <tr key={rec.id || idx} className="hover:bg-slate-50 align-top">
+                            <td className="p-2.5 text-center font-semibold text-slate-500 border-r">{idx + 1}</td>
+                            <td className="p-2.5 font-medium border-r whitespace-nowrap">{rec.date || rec.inspectionDate}</td>
+                            <td className="p-2.5 border-r">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${rec.facilityColor || 'bg-slate-100 text-slate-700'}`}>
+                                {rec.facilityTypeName}
+                              </span>
+                            </td>
+                            <td className="p-2.5 font-bold text-slate-900 border-r">
+                              <div>{getFacilitySiteName(rec)}</div>
+                              {rec.latitude && rec.longitude && (
+                                <a
+                                  href={`https://www.google.com/maps?q=${rec.latitude},${rec.longitude}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] text-emerald-700 hover:text-emerald-900 font-medium inline-flex items-center gap-1 mt-0.5"
                                 >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                  <MapPin className="w-3 h-3 text-rose-600 shrink-0" />
+                                  <span>{rec.latitude}, {rec.longitude}</span>
+                                </a>
                               )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
+                            </td>
+                            <td className="p-2.5 border-r">
+                              <span className="font-semibold text-slate-800">{rec.panchayat || rec.village || '-'}</span>
+                              {rec.block && <span className="text-[10px] text-slate-500 block">({rec.block})</span>}
+                            </td>
+                            <td className="p-2.5 border-r">
+                              <span className="font-semibold text-slate-900">{rec.officerName}</span>
+                              {rec.officerDesignation && <span className="text-[10px] text-slate-500 block">{rec.officerDesignation}</span>}
+                            </td>
+                            <td className="p-2.5 border-r">
+                              {tip ? (
+                                <div className="bg-amber-50/80 border border-amber-300 text-amber-950 p-2.5 rounded-lg text-xs leading-relaxed whitespace-pre-wrap font-medium">
+                                  {tip}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400 italic">निरंक (कोई विशेष टीप दर्ज नहीं)</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-center no-print">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  onClick={() => onSelectInspection({ type: rec.facilityKey, record: rec })}
+                                  className="p-1 text-blue-700 hover:bg-blue-50 rounded"
+                                  title="विवरण देखें"
+                                >
+                                  <Eye className="w-4 h-4" />
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    onClick={() => handleDeleteRecord(rec.facilityKey, rec.id)}
+                                    className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                    title="हटाएं"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )
                   ) : (
                     <tr>
                       <td colSpan={8} className="p-8 text-center text-slate-400">
