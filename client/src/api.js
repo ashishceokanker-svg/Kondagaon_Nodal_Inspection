@@ -1434,6 +1434,17 @@ export const API = {
       const typeStats = { anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
       const panchayatMap = {};
       const failedTypes = [];
+      const canonBlock = (b) => {
+        if (!b) return '';
+        if (matchBlock(b, 'फरसगांव')) return 'फरसगांव';
+        if (matchBlock(b, 'बड़ेराजपुर')) return 'बड़ेराजपुर';
+        if (matchBlock(b, 'केशकाल')) return 'केशकाल';
+        if (matchBlock(b, 'कोण्डागांव')) return 'कोण्डागांव';
+        if (matchBlock(b, 'माकडी')) return 'माकड़ी';
+        return b;
+      };
+      const makePKey = (pName, blk) => `${canonBlock(blk)}::${pName}`;
+      const activeBlockFilter = (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') ? filters.block : '';
 
       // Determine target panchayats if filtering for officer or specific panchayat
       let targetPanchayats = null;
@@ -1445,13 +1456,18 @@ export const API = {
 
       if (targetPanchayats) {
         targetPanchayats.forEach(pName => {
-          panchayatMap[pName] = { panchayat: pName, block: getBlockForPanchayat(pName), total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
+          // IMPORTANT: Always prefer explicit filters.block over getBlockForPanchayat(pName)
+          // because duplicate GP names exist across blocks (e.g., 'माकड़ी' in both कोण्डागांव and माकडी)!
+          const blk = activeBlockFilter || getBlockForPanchayat(pName);
+          const key = makePKey(pName, blk);
+          panchayatMap[key] = { panchayat: pName, block: blk, total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
         });
-      } else if (!filters.officerId && filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-        const blkPanchayats = getPanchayatsForBlock(filters.block);
+      } else if (!filters.officerId && activeBlockFilter) {
+        const blkPanchayats = getPanchayatsForBlock(activeBlockFilter);
         blkPanchayats.forEach(pName => {
-          if (!panchayatMap[pName]) {
-            panchayatMap[pName] = { panchayat: pName, block: filters.block, total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
+          const key = makePKey(pName, activeBlockFilter);
+          if (!panchayatMap[key]) {
+            panchayatMap[key] = { panchayat: pName, block: activeBlockFilter, total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
           }
         });
       }
@@ -1476,19 +1492,18 @@ export const API = {
           if (targetPanchayats && !targetPanchayats.includes(pName)) {
             return;
           }
-          if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
-            const blk = item.block || getBlockForPanchayat(pName);
-            if (!matchBlock(blk, filters.block)) {
-              return;
-            }
+          const itemBlk = item.block || activeBlockFilter || getBlockForPanchayat(pName) || '';
+          if (activeBlockFilter && !matchBlock(itemBlk, activeBlockFilter)) {
+            return;
           }
           validItemsCount++;
           allInspections.push({ ...item, _type: type });
-          if (!panchayatMap[pName]) {
-            panchayatMap[pName] = { panchayat: pName, block: item.block || getBlockForPanchayat(pName) || '', total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
+          const key = makePKey(pName, itemBlk);
+          if (!panchayatMap[key]) {
+            panchayatMap[key] = { panchayat: pName, block: itemBlk, total: 0, anganwadi: 0, school: 0, hostel: 0, pds: 0, chaupal: 0, health: 0, awas: 0, nirman: 0 };
           }
-          panchayatMap[pName].total++;
-          panchayatMap[pName][type]++;
+          panchayatMap[key].total++;
+          panchayatMap[key][type]++;
         });
         typeStats[type] = { count: validItemsCount, total: validItemsCount };
       }
@@ -1499,10 +1514,10 @@ export const API = {
       if (targetPanchayats) {
         panchayatStats = panchayatStats.filter(p => targetPanchayats.includes(p.panchayat));
       }
-      if (filters.block && filters.block !== 'सभी विकासखण्ड' && filters.block !== 'समस्त विकासखण्ड') {
+      if (activeBlockFilter) {
         panchayatStats = panchayatStats.filter(p => {
-          const blk = p.block || getBlockForPanchayat(p.panchayat);
-          return matchBlock(blk, filters.block);
+          const blk = p.block || activeBlockFilter || getBlockForPanchayat(p.panchayat);
+          return matchBlock(blk, activeBlockFilter);
         });
       }
       panchayatStats.sort((a, b) => b.total - a.total);
@@ -1632,15 +1647,18 @@ export const API = {
       blockMap[bName] = { block: bName, total: 0, months: monthCounts };
     });
 
-    // 3. Panchayat × Month Matrix (seed ALL panchayats in target block(s) so 0-inspection panchayats show 0)
+    // 3. Panchayat × Month Matrix (keyed by block::panchayat so duplicate GP names like 'माकड़ी' stay separate!)
     const panchayatMap = {};
     const ensurePanchayat = (pName, blk) => {
-      if (!panchayatMap[pName]) {
+      const resolvedBlk = blk || blockFilter || getBlockForPanchayat(pName) || '';
+      const matchedBlk = BLOCKS.find(b => matchBlock(resolvedBlk, b)) || resolvedBlk;
+      const key = `${matchedBlk}::${pName}`;
+      if (!panchayatMap[key]) {
         const monthCounts = {};
         months.forEach(m => { monthCounts[m] = 0; });
-        panchayatMap[pName] = { panchayat: pName, block: blk || getBlockForPanchayat(pName) || '', total: 0, months: monthCounts };
+        panchayatMap[key] = { panchayat: pName, block: matchedBlk, total: 0, months: monthCounts };
       }
-      return panchayatMap[pName];
+      return panchayatMap[key];
     };
 
     if (panchayatFilter) {

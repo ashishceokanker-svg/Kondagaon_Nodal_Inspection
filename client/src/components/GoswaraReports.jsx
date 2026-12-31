@@ -524,7 +524,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
         const pBlock = p.block || getBlockForPanchayat(p.panchayat);
         return matchBlock(pBlock, bName);
       });
-      pList.forEach(p => usedPanchayats.add(p.panchayat));
+      pList.forEach(p => usedPanchayats.add(p));
       if (pList.length > 0) {
         groups.push({
           blockName: bName,
@@ -533,7 +533,7 @@ export default function GoswaraReports({ officer, onBack, onSelectInspection }) 
       }
     });
 
-    const remaining = list.filter(p => !usedPanchayats.has(p.panchayat));
+    const remaining = list.filter(p => !usedPanchayats.has(p));
     if (remaining.length > 0) {
       groups.push({
         blockName: 'अन्य / सामान्य',
